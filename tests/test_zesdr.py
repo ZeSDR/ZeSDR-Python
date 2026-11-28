@@ -22,9 +22,10 @@
 #
 # Needs numpy (skipped without). Radio: the commands it sends for its
 # attributes and methods, numbers as zesdr takes them, replies as dicts,
-# log lines gathered, a failure raised as ZesdrError, a refused session
-# (another holds the chip) raised at once and closed, the end of the
-# session raised. IQ: packing and unpacking 12-bit I and Q (signs, full
+# log lines gathered, a failure raised as ZesdrError, a "status" on
+# connect, a refused session (another holds the chip) raised at once and
+# closed, the end of the session raised, a reconnect keeping the session,
+# a dropped connection retried once, quit ending it. IQ: packing and unpacking 12-bit I and Q (signs, full
 # scale, clipping, two channels), the slot bound and switched off, a
 # packet in full duplex answered by a fake SDR that returns it delayed,
 # two sent before their replies are read (the next out while the last is
@@ -58,12 +59,11 @@ except ImportError:
 
 
 class FakeService:
-    """A zesdr listen server on 127.0.0.1: a prompt "> " on connect and after
-    each line's replies, each line answered from `answers` (a function of the
-    line: a list of reply dicts), the lines logged. `first`: a power-up
-    failure, one line then a close, no prompt. `loop`: keep accepting after a
-    connection ends (a reconnect to the continuous session), until quit/exit
-    or close()."""
+    """A zesdr listen server on 127.0.0.1: each line answered from `answers`
+    (a function of the line: a list of reply dicts), a blank line with
+    nothing, the lines logged. `first`: a power-up failure, one line on
+    connect, then a close. `loop`: keep accepting after a connection ends (a
+    reconnect to the continuous session), until quit/exit or close()."""
 
     def __init__(self, answers, first=None, loop=False):
         self.answers, self.first, self.loop = answers, first, loop
@@ -92,25 +92,20 @@ class FakeService:
                 f.write(json.dumps(self.first) + "\n")
                 f.flush()
                 return True
-            f.write("> ")                       # The connect prompt (after power-up).
-            f.flush()
             for line in f:
                 line = line.strip()
                 self.lines.append(line)
                 if line in ("quit", "exit"):
                     f.write(json.dumps({"res": 0, "cmd": line}) + "\n")
-                    f.flush()                   # The reply, then the server stops: no prompt.
+                    f.flush()                   # The reply, then the server stops.
                     return False
                 if not line:
-                    f.write("> ")
-                    f.flush()
                     continue
                 replies = self.answers(line)
                 if replies is None:
                     return True                 # The connection drops; the session stays.
                 for r in replies:
                     f.write(json.dumps(r) + "\n")
-                f.write("> ")
                 f.flush()
         return True
 
@@ -172,7 +167,7 @@ class TestRadio(unittest.TestCase):
             self.assertEqual(r.stream("duplex", "on")["counter"], 123456)
         self.service.thread.join(5)
         self.assertEqual(self.service.lines, [
-            "rx lo 2440000000", "tx lo 2440000000", "rx lo", "rx rate 61440000",
+            "status", "rx lo 2440000000", "tx lo 2440000000", "rx lo", "rx rate 61440000",
             "tx bandwidth 36864000", "tx gain -50", "tx gain -50.25", "rx gain",
             "init 1r1t 1 1", "tune", "init", "tune", "enable both", "slot 1 linux 6001", "slot 1 off",
             "tone tx 1 18 1", "tone off", "stream duplex on"])
@@ -208,14 +203,13 @@ class TestRadio(unittest.TestCase):
         with self.assertRaises(zesdr.ZesdrError):
             r.command("status")
 
-    def test_prompt_sync_on_connect(self):
-        # The service sends "> " on connect; Radio() reads it and sends no
-        # probe (an empty line log), so the first line it sends is the
-        # caller's.
+    def test_status_on_connect(self):
+        # Radio() sends "status" on connect, so it returns once the chip is
+        # powered up, the caller's lines after it.
         with self.radio() as r:
-            r.command("status")
+            r.command("info")
         self.service.thread.join(5)
-        self.assertEqual(self.service.lines, ["status"])
+        self.assertEqual(self.service.lines, ["status", "info"])
 
     def test_reconnect_keeps_the_session(self):
         # A continuous session: a setting made on one connection is read back
@@ -260,13 +254,13 @@ class TestRadio(unittest.TestCase):
         self.assertEqual(service.connections, 2)
 
     def test_quit_stops_the_server(self):
-        # quit gets its reply, then the server stops without a prompt; the
-        # connection ends and is not retried.
+        # quit gets its reply, then the server stops; the connection ends
+        # and is not retried.
         with self.radio() as r:
             r.quit()
             self.assertIsNone(r._sock)
         self.service.thread.join(5)
-        self.assertEqual(self.service.lines, ["quit"])
+        self.assertEqual(self.service.lines, ["status", "quit"])
 
 
 @unittest.skipUnless(HAVE_NUMPY, "no numpy on this computer")
@@ -347,7 +341,7 @@ class TestIQ(unittest.TestCase):
         self.radio.close()
         self.service.thread.join(5)
         self.assertEqual(self.service.lines,
-                         [f"slot 1 linux {self.port}", "stream", "slot 1 off"])
+                         ["status", f"slot 1 linux {self.port}", "stream", "slot 1 off"])
 
     def test_duplex(self):
         pulse = np.exp(2j * np.pi * 0.05 * np.arange(64)) * 0.5
@@ -430,7 +424,7 @@ class TestSpectrumEngine(unittest.TestCase):
             sw.close()
         probe.close()
         service.thread.join(5)
-        self.assertEqual(service.lines[0:5], [f"slot 3 linux {port}", "fastlock 0 2420000000", "fastlock 1 2465000000",
+        self.assertEqual(service.lines[0:6], ["status", f"slot 3 linux {port}", "fastlock 0 2420000000", "fastlock 1 2465000000",
                                               "spectrum 2 10240 2048 scan_wait 6144000 blocks 1024 3072 2 16",
                                               "rx rate"])
         self.assertEqual(service.lines[-2:], ["spectrum off", "slot 3 off"])

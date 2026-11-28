@@ -32,14 +32,15 @@
 #   3. unpacks them into build/root: the mini root filesystem, then each
 #      package (an .apk is gzip-compressed tar segments one after another;
 #      Alpine's metadata files are left out, nothing of a package is run);
-#      the mount points config.json names are made;
+#      the Python packages of lib/ (zesdr: the radio) into its
+#      site-packages; the mount points config.json names are made;
 #   4. makes the root a squashfs, LZ4 (the fastest to read on the board),
 #      owned by root, as rootfs.sqfs in each container directory of the
 #      card (the directories of sdcard/ with a config.json);
 #   5. copies sdcard/ beside it into build/sdcard and writes
 #      build/zesdr-sdcard.zip, whose root is the card's root.
 #
-# Inputs: packages.yaml, sdcard/. Outputs: build/downloads, build/root,
+# Inputs: packages.yaml, lib/, sdcard/. Outputs: build/downloads, build/root,
 # build/sdcard, build/zesdr-sdcard.zip. Exit status: 0 built; 1 a tool
 # missing, not Ubuntu, a download failed or did not match; 2 a wrong command
 # line. Run it from the repository's root:
@@ -161,6 +162,17 @@ def mount_points(config):
             if m["destination"] not in own and not m["destination"].startswith(tuple(d + "/" for d in own))]
 
 
+def install_library(lib, root):
+    """The packages in lib/ (zesdr, the radio's) into the root's Python,
+    its site-packages, without compiled files."""
+    sites = sorted(root.glob("usr/lib/python3.*/site-packages"))
+    if not sites:
+        raise BuildError("the root has no Python (python3 in packages.yaml)")
+    for package in sorted(p for p in lib.iterdir() if (p / "__init__.py").exists()):
+        shutil.copytree(package, sites[-1] / package.name, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+
+
 def build(repo, out):
     """The whole build: out/downloads, out/root, out/sdcard, out/zesdr-sdcard.zip."""
     data = packages.read(repo / "packages.yaml")
@@ -177,6 +189,8 @@ def build(repo, out):
     for archive in archives:
         unpack(archive, root)
 
+    install_library(repo / "lib", root)
+
     containers = sorted(p.parent for p in (repo / "sdcard").glob("*/config.json"))
     if not containers:
         raise BuildError("no container in sdcard/: a directory with a config.json")
@@ -185,7 +199,7 @@ def build(repo, out):
             (root / destination.lstrip("/")).mkdir(parents=True, exist_ok=True)
 
     shutil.rmtree(card, ignore_errors=True)
-    shutil.copytree(repo / "sdcard", card)
+    shutil.copytree(repo / "sdcard", card, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     for container in containers:
         image = card / container.name / "rootfs.sqfs"
         subprocess.run(["mksquashfs", str(root), str(image), "-comp", "lz4", "-all-root",

@@ -6,6 +6,7 @@
 release: v3.24
 arch: armhf
 want: [python3, py3-numpy, pyc]
+leave_out: [py3-numpy-tests]
 minirootfs:
   file: alpine-minirootfs-3.24.4-armhf.tar.gz
   url: https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/armhf/alpine-minirootfs-3.24.4-armhf.tar.gz
@@ -81,11 +82,6 @@ packages:
     file: py3-numpy-pyc-2.4.6-r0.apk
     url: https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armhf/py3-numpy-pyc-2.4.6-r0.apk
     sha256: 9070ee83738810d73f9432b1240d8f6371b2cfcc9938753ce5d94be081474ca4
-  - name: py3-numpy-tests
-    version: 2.4.6-r0
-    file: py3-numpy-tests-2.4.6-r0.apk
-    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armhf/py3-numpy-tests-2.4.6-r0.apk
-    sha256: ac13925c9371b4d9e49160f1b69a6871f26584ff659fbbf01cd561f7f57db9b0
   - name: pyc
     version: 3.14.10-r2
     file: pyc-3.14.10-r2.apk

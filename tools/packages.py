@@ -23,11 +23,12 @@
 # packages.yaml is written by pin.py and read by build.py, in a small
 # subset of YAML that needs no YAML library: comments, "key: value" at the
 # top, one mapping (minirootfs) and one list of mappings (packages) indented
-# below their key, and want as a flow list ([a, b]). For example:
+# below their key, want and leave_out as flow lists ([a, b]). For example:
 #
 #   release: v3.24
 #   arch: armhf
 #   want: [python3, py3-numpy, pyc]
+#   leave_out: [py3-qt5]
 #   minirootfs:
 #     file: alpine-minirootfs-3.24.4-armhf.tar.gz
 #     url: https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/armhf/...
@@ -62,8 +63,8 @@ def _scalar(text):
 
 
 def parse(text):
-    """packages.yaml's text: a dict with release, arch, want, minirootfs (a
-    dict) and packages (a list of dicts)."""
+    """packages.yaml's text: a dict with release, arch, want, leave_out (when
+    there are any), minirootfs (a dict) and packages (a list of dicts)."""
     data, key, item = {}, None, None
     for number, line in enumerate(text.splitlines(), 1):
         if not line.strip() or line.lstrip().startswith("#"):
@@ -110,6 +111,8 @@ def write(path, data):
     for key in ("release", "arch"):
         lines.append(f"{key}: {data[key]}")
     lines.append(f"want: [{', '.join(data['want'])}]")
+    if data.get("leave_out"):
+        lines.append(f"leave_out: [{', '.join(data['leave_out'])}]")
     lines.append("minirootfs:")
     for field in ("file", "url", "sha256"):
         lines.append(f"  {field}: {data['minirootfs'][field]}")

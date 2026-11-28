@@ -22,7 +22,8 @@
 # pin.py's resolve() on a stand-in package index: dependencies by name and
 # by what packages provide (so:, cmd:), conflicts (!) ignored, what is
 # installed already left out, install_if packages added when all their
-# conditions are present (the *-pyc ones), an unknown dependency refused.
+# conditions are present (the *-pyc ones), a package left out never taken,
+# an unknown dependency refused.
 
 import sys
 import unittest
@@ -74,6 +75,12 @@ class Resolve(unittest.TestCase):
     def test_no_install_if_without_its_conditions(self):
         chosen = pin.resolve(INDEX, ["python3"], installed={"musl"})
         self.assertEqual(chosen, {"python3", "libffi"})
+
+    def test_left_out(self):
+        # Never taken, though python3 needs it; nor an install_if package.
+        chosen = pin.resolve(INDEX, ["py3-numpy", "pyc"], installed={"musl"},
+                             leave_out={"libffi", "python3-pyc"})
+        self.assertEqual(chosen, {"py3-numpy", "python3", "openblas", "pyc"})
 
     def test_unknown(self):
         with self.assertRaises(KeyError):

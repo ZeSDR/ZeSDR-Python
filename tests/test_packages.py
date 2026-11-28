@@ -47,6 +47,13 @@ class Packages(unittest.TestCase):
             packages.write(path, DATA)
             self.assertEqual(packages.read(path), DATA)
 
+    def test_leave_out_round_trip(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "packages.yaml"
+            packages.write(path, dict(DATA, leave_out=["py3-qt5", "x"]))
+            self.assertIn("leave_out: [py3-qt5, x]\n", path.read_text())
+            self.assertEqual(packages.read(path)["leave_out"], ["py3-qt5", "x"])
+
     def test_files_minirootfs_first(self):
         self.assertEqual(packages.files(DATA)[0], ("m.tar.gz", "https://x/m.tar.gz", "aa"))
         self.assertEqual(len(packages.files(DATA)), 3)

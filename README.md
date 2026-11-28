@@ -36,6 +36,7 @@ Everything that goes onto the card is in `sdcard/`:
 | `sdcard/HELLO/config.json` | the container's configuration: the program to run, its user, mounts |
 | `sdcard/HELLO/www/server.py` | the example's web server: the page, the LED, numpy, the register |
 | `sdcard/HELLO/www/index.html` | its page |
+| `lib/zesdr/` | the radio's library, in every container ([below](#the-radio-from-python)) |
 
 The application stays on the card, beside the container's root (`HELLO/rootfs.sqfs`, which the
 build makes): change `server.py` or the page as you like. On the board the container sees its
@@ -57,6 +58,11 @@ tools/pin.py py3-scipy
 It finds the package and everything it needs, downloads them, records their hashes in
 `packages.yaml` and prints what it added. `tools/pin.py --help` lists the rest (removing a
 package, another Alpine release, pinning again after Alpine has moved a package on).
+
+A package another one names but your application never uses can be left out, with everything
+only it needs: `tools/pin.py --leave-out py3-qt5` (Jupyter's `nbconvert` names Qt, for an
+export through it, and with it X11 and Mesa). This template leaves out `py3-numpy-tests`, numpy's
+own test suite, which apk would add beside numpy.
 
 ### 4. Build the card
 
@@ -109,6 +115,35 @@ sudo zesdr-launch stop hello
 sudo zesdr-launch start /media/sd/HELLO
 ```
 
+## The radio from Python
+
+Every container built from this template has `zesdr`, a Python library for the board's radio
+(`lib/zesdr`, installed into the container's Python by the build):
+
+```python
+from zesdr import IQ, Radio, SpectrumEngine
+
+with Radio() as radio:                  # A session: the AD9361 powered until it ends.
+    radio.init("1r1t", rx=1, tx=1)      # One channel each way, then the data port tuned.
+    radio.rx.rate = 61.44e6
+    radio.rx.lo = radio.tx.lo = 2.44e9
+    radio.rx.gain = 20
+    radio.tx.gain = -50                 # dB: TX1's attenuation
+    iq = IQ(radio)                      # The IQ stream, bound to this program.
+    samples, counter = iq.receive(4096) # Complex samples (complex64), full scale 1.0.
+```
+
+| Class | What |
+|---|---|
+| `Radio` | the session with the board's `zesdr` service on `127.0.0.1:9361`: one at a time, the chip held in reset when it ends. `rx` and `tx` have `lo`, `rate`, `bandwidth` and `gain`; `init`, `enable`, `stream`, `slot`, `tone`; `command(line)` sends any [zesdr command](https://github.com/bitqan-ae/ZeSDR/blob/main/docs/user/zesdr.md) and returns its reply as a dict; a failure raises `ZesdrError` |
+| `IQ` | the IQ stream on slot 1, bound to the container's own UDP socket on the board's link: `receive(sets)`, `transmit(samples, at=counter)`, `duplex(samples)` (a packet sent and the samples received at the same instants), `send` and `reply` (the same in two halves, so the next packet goes out while the last reply is worked on) |
+| `SpectrumEngine` | the gateware's spectrum engine on slot 3: `start(los)`, `scan()` (each LO's spectrum), `spectrum()` (joined), in dBFS |
+
+How the container reaches the radio is ZeSDR's
+[the radio from a container](https://github.com/bitqan-ae/ZeSDR/blob/main/docs/user/containers.md#the-radio-from-a-container).
+[zesdr-jupyter](https://github.com/bitqan-ae/zesdr-jupyter), made from this template, uses it from
+Jupyter notebooks.
+
 ## Good to know
 
 - **Trust.** A card is trusted like the board's console: `AUTOEXEC.BAT` runs as the board's user
@@ -116,7 +151,7 @@ sudo zesdr-launch start /media/sd/HELLO
 - **The register's offset** (`registers.json`) does not depend on the gateware's build: ZeSDR
   keeps every register's offset for good.
 - **The page's style** comes from Tailwind CSS's CDN: the browser needs the internet for it.
-- **Tests.** `python3 -m unittest discover -s tests`; with a board,
+- **Tests.** `python3 -m unittest discover -s tests` (the library's need numpy); with a board,
   `ZESDR_BOARD=zesdr-XXXX.local python3 -m unittest tests.test_board` checks the running card.
 
 ## Troubleshooting

@@ -94,10 +94,11 @@ def providers_of(index):
     return providers
 
 
-def resolve(index, want, installed):
+def resolve(index, want, installed, leave_out=()):
     """The packages want needs, beyond installed (names): each one's
     dependencies followed through what packages provide, then the ones whose
-    install_if is met, until nothing changes. Unknown names raise KeyError."""
+    install_if is met, until nothing changes; a package in leave_out is never
+    taken, whatever names it. Unknown names raise KeyError."""
     providers = providers_of(index)
     have = set(installed)
     chosen = set()
@@ -106,7 +107,7 @@ def resolve(index, want, installed):
         todo = list(names)
         while todo:
             name = todo.pop()
-            if name in chosen or name in have:
+            if name in chosen or name in have or name in leave_out:
                 continue
             if name not in index:
                 raise KeyError(name)
@@ -123,7 +124,7 @@ def resolve(index, want, installed):
     while True:
         present = chosen | have
         extra = [name for name, fields in index.items()
-                 if name not in present and fields.get("i")
+                 if name not in present and name not in leave_out and fields.get("i")
                  and all(name_of(c) in present for c in fields["i"].split())]
         if not extra:
             return chosen
@@ -169,13 +170,17 @@ def main(argv=None):
                "  tools/pin.py                    pin again what packages.yaml wants\n"
                "  tools/pin.py py3-scipy          add a package\n"
                "  tools/pin.py --drop py3-scipy   no longer want it\n"
+               "  tools/pin.py --leave-out py3-qt5   never take it, though a package needs it\n"
                "  tools/pin.py --release v3.25    move to another Alpine release\n"
                "exit status: 0 written, 1 a package not found or a download failed, "
                "2 a wrong command line",
         formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("add", nargs="*", metavar="PACKAGE", help="packages to want as well")
     parser.add_argument("--drop", action="append", default=[], metavar="PACKAGE",
-                        help="a package no longer wanted (repeatable)")
+                        help="a package no longer wanted, or no longer left out (repeatable)")
+    parser.add_argument("--leave-out", action="append", default=[], metavar="PACKAGE",
+                        help="a package never taken, though another names it: for a part "
+                             "the container does not use (repeatable)")
     parser.add_argument("--release", help="the Alpine release, such as v3.25 (default: "
                                           "packages.yaml's, else v3.24)")
     parser.add_argument("--file", default="packages.yaml", type=Path,
@@ -189,6 +194,8 @@ def main(argv=None):
     arch = old.get("arch") or DEFAULTS["arch"]
     want = [n for n in (old.get("want") or DEFAULTS["want"]) if n not in args.drop]
     want += [n for n in args.add if n not in want]
+    leave_out = [n for n in (old.get("leave_out") or []) if n not in args.drop]
+    leave_out += [n for n in args.leave_out if n not in leave_out]
 
     try:
         print(f"alpine {release} {arch}: APKINDEX {', '.join(REPOSITORIES)}", file=sys.stderr)
@@ -204,7 +211,7 @@ def main(argv=None):
             root_path.unlink()
             print(f"pin.py: {root_file}: SHA-256 {got}, Alpine lists {root_sha}", file=sys.stderr)
             return 1
-        chosen = resolve(index, want, installed_in(root_path.read_bytes()))
+        chosen = resolve(index, want, installed_in(root_path.read_bytes()), leave_out)
     except KeyError as e:
         print(f"pin.py: no package {e.args[0]} in Alpine {release} {arch}", file=sys.stderr)
         return 1
@@ -237,7 +244,7 @@ def main(argv=None):
             print(f"moved on  {name} {before[name]} -> {after[name]}")
     unchanged = sum(1 for n in after if before.get(n) == after[n])
     print(f"unchanged {unchanged} packages")
-    packages.write(args.file, {"release": release, "arch": arch, "want": want,
+    packages.write(args.file, {"release": release, "arch": arch, "want": want, "leave_out": leave_out,
                                "minirootfs": {"file": root_file, "url": root_url, "sha256": root_sha},
                                "packages": entries})
     print(f"{args.file}: {len(entries)} packages and the mini root filesystem, "

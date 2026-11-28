@@ -22,8 +22,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # The build is tools/build.py's, the same as on one's own Ubuntu computer;
-# this file only installs what build.py asks for (squashfs-tools, and numpy
-# for the server's test). GitHub's own actions are pinned by commit.
+# this file only installs what build.py asks for (squashfs-tools), and numpy
+# for the tests (the server's, the radio library's). GitHub's own actions are pinned by commit.
 
 name: build
 

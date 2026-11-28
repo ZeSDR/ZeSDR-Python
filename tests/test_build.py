@@ -25,7 +25,8 @@
 # it); a download whose SHA-256 differs refused and not kept, one that
 # matches kept and not fetched again; an .apk (gzip tar segments one after
 # another) unpacked whole, its metadata files left out, an absolute
-# symbolic link kept; config.json's mount points found.
+# symbolic link kept; config.json's mount points found; lib/'s packages in
+# the root's site-packages.
 
 import gzip
 import hashlib
@@ -115,8 +116,28 @@ class Unpack(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in root.iterdir()), ["bin", "etc", "usr"])
 
     def test_mount_points(self):
-        points = build.mount_points(ROOT / "sdcard" / "HELLO" / "config.json")
-        self.assertEqual(points, ["/led"])
+        with tempfile.TemporaryDirectory() as d:
+            config = Path(d) / "config.json"
+            config.write_text('{"mounts": [{"destination": "/proc"}, {"destination": "/dev/pts"}, '
+                              '{"destination": "/led"}, {"destination": "/media/temp"}, '
+                              '{"destination": "/srv/data"}]}')
+            self.assertEqual(build.mount_points(config), ["/led", "/srv/data"])
+
+
+class Library(unittest.TestCase):
+    def test_into_site_packages(self):
+        # lib/zesdr into the root's Python, without compiled files; a root
+        # without Python refused.
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / "root"
+            site = root / "usr/lib/python3.14/site-packages"
+            site.mkdir(parents=True)
+            (ROOT / "lib/zesdr/__pycache__").mkdir(exist_ok=True)
+            build.install_library(ROOT / "lib", root)
+            self.assertEqual(sorted(p.name for p in (site / "zesdr").iterdir()),
+                             ["__init__.py", "iq.py", "radio.py", "spectrum_engine.py"])
+            with self.assertRaises(build.BuildError):
+                build.install_library(ROOT / "lib", Path(d) / "empty")
 
 
 if __name__ == "__main__":

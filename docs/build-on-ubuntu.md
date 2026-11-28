@@ -58,11 +58,16 @@ the card: .../build/zesdr-sdcard.zip (33.7 MiB): unzip it onto the root of a FAT
 4. Strips the root: the rules of [tools/strip.py](../tools/strip.py) (tests, documentation,
    headers, sources, type stubs, caches; each line of the output is one rule), then every
    library and program by the board's own `strip`, under qemu. The builder is removed.
-5. Checks the root: imports the modules `check:` names, with the board's Python under qemu. A
-   failure stops the build: the card would not start.
-6. Makes it the container's root, `rootfs.sqfs`, a squashfs compressed with LZ4 (the fastest
+5. Compiles the bytecode of every Python module that has none (the packages from PyPI come
+   without), with the board's Python under qemu: on the board the root is read-only, and
+   Python would compile them again at every start.
+6. Checks the root: imports the modules `check:` names, with the board's Python under qemu. A
+   failure stops the build: the card would not start. Then, if the repository has a
+   `tools/warm.py`, runs it there to make the caches its programs would otherwise make at every
+   start, and puts them onto the card as `cache/` beside each container.
+7. Makes it the container's root, `rootfs.sqfs`, a squashfs compressed with LZ4 (the fastest
    for the board to read), and puts it with [`sdcard/`](../sdcard) into `build/sdcard`.
-7. Zips `build/sdcard` into `build/zesdr-sdcard.zip`.
+8. Zips `build/sdcard` into `build/zesdr-sdcard.zip`.
 
 `--output DIR` builds elsewhere than `build/`; `tools/build.py --help` says the same in short.
 

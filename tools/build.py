@@ -43,19 +43,28 @@
 #      sources, caches, ...), then every library and executable by the
 #      board's own strip under qemu in the builder, which is then removed;
 #      it prints what each step removed;
-#   6. checks it: imports check:'s modules in the root under qemu; a failure
-#      stops the build;
-#   7. the mount points config.json names are made; the root becomes a
+#   6. compiles the bytecode of every Python module that has none (what
+#      came from PyPI and lib/; Alpine's are compiled), with the board's
+#      Python under qemu: on the board the root is read-only, and a module
+#      without bytecode would be compiled again at every start (marimo's
+#      imports: 35 s without, 12 s with);
+#   7. checks it: imports check:'s modules in the root under qemu; a failure
+#      stops the build; then, when the repository has tools/warm.py, runs it
+#      there to make caches its programs would otherwise make at every
+#      start on the board (matplotlib's font list, jedi's parsed modules),
+#      in XDG_CACHE_HOME and MPLCONFIGDIR; they go onto the card as cache/
+#      beside each container, writable and kept, not into the root;
+#   8. the mount points config.json names are made; the root becomes a
 #      squashfs, LZ4 (the fastest to read on the board), owned by root, as
 #      rootfs.sqfs in each container directory of the card (the directories
 #      of sdcard/ with a config.json);
-#   8. copies sdcard/ beside it into build/sdcard and writes
+#   9. copies sdcard/ beside it into build/sdcard and writes
 #      build/zesdr-sdcard.zip, whose root is the card's root.
-# Steps 4 to 6 run the board's programs in a chroot, which needs root:
+# Steps 4 to 7 run the board's programs in a chroot, which needs root:
 # `sudo unshare --mount` (its mounts of /dev and /proc go with it), the
 # programs themselves as the user who runs build.py.
 #
-# Inputs: packages.yaml, lib/, sdcard/. Outputs: build/downloads, build/root,
+# Inputs: packages.yaml, lib/, sdcard/, tools/warm.py. Outputs: build/downloads, build/root,
 # build/sdcard, build/zesdr-sdcard.zip. Exit status: 0 built; 1 a tool
 # missing, not Ubuntu, a download failed or did not match, a compile or the
 # check failed; 2 a wrong command line. Run it from the repository's root:
@@ -227,10 +236,14 @@ def install_wheel(wheel, root):
 
 
 def chroot_command(root, argv, env=(), binds=()):
-    """The command line that runs argv in root as this user, with /dev and
-    /proc mounted, and (source, target below root) bound, in a mount
+    """The command line that runs argv in root as this user, with /dev, a
+    tmpfs on /dev/shm and /proc mounted, and (source, target below root)
+    bound, in a mount
     namespace of its own, so that nothing stays mounted."""
     lines = [f"mount --bind /dev {shlex.quote(str(root / 'dev'))}",
+             # The bind leaves out the host's own tmpfs on /dev/shm, which
+             # Python's semaphores (multiprocessing) need.
+             f"mount -t tmpfs -o mode=1777,size=64m tmpfs {shlex.quote(str(root / 'dev/shm'))}",
              f"mount -t proc proc {shlex.quote(str(root / 'proc'))}"]
     for source, target in binds:
         (root / target).mkdir(parents=True, exist_ok=True)
@@ -288,6 +301,40 @@ def strip_binaries(root, builder):
     find = ("find /mnt/target -type f \\( -name '*.so' -o -name '*.so.*' -o -perm -u+x \\) "
             "-exec strip --strip-unneeded {} + 2>/dev/null; true")
     in_chroot(builder, ["/bin/sh", "-c", find], "stripping", binds=((root, "mnt/target"),))
+
+
+def compile_bytecode(root):
+    """Bytecode for every Python source of the root that has none (the
+    packages from PyPI and lib/; Alpine's come compiled), made by the board's
+    own Python under qemu: the root is read-only on the board, where a module
+    without it is compiled again at every start. The number compiled."""
+    before = sum(1 for _ in root.rglob("*.pyc"))
+    in_chroot(root, ["/usr/bin/python3", "-m", "compileall", "-q", "-j", "0", "/usr/lib"],
+              "compiling the bytecode")
+    return sum(1 for _ in root.rglob("*.pyc")) - before
+
+
+def warm(repo, root, out):
+    """The caches tools/warm.py of the repository makes, when it has one: run
+    by the board's Python under qemu in the root, with XDG_CACHE_HOME and
+    MPLCONFIGDIR in /tmp/cache, which is then moved out of the root to
+    out/cache (each container's directory on the card gets it as cache/).
+    Its size, or None without warm.py."""
+    script = repo / "tools" / "warm.py"
+    if not script.exists():
+        return None
+    cache = root / "tmp" / "cache"
+    shutil.rmtree(cache, ignore_errors=True)
+    cache.mkdir(parents=True)
+    shutil.copy(script, root / "tmp" / "warm.py")
+    try:
+        in_chroot(root, ["/usr/bin/python3", "/tmp/warm.py"], "warming the caches (tools/warm.py)",
+                  env=("XDG_CACHE_HOME=/tmp/cache", "MPLCONFIGDIR=/tmp/cache/matplotlib"))
+    finally:
+        (root / "tmp" / "warm.py").unlink(missing_ok=True)
+    shutil.rmtree(out / "cache", ignore_errors=True)
+    shutil.move(cache, out / "cache")
+    return strip.size_of(out / "cache")
 
 
 def check(root, modules):
@@ -350,8 +397,12 @@ def build(repo, out):
     shutil.rmtree(builder)
     print(f"stripped the binaries' symbols: {mib(unstripped - strip.size_of(root))}")
     print(f"the root: {mib(before)} -> {mib(strip.size_of(root))}")
+    print(f"compiled the bytecode of {compile_bytecode(root)} modules")
     check(root, data.get("check") or [])
     print(f"checked  import {', '.join(data.get('check') or [])}: ok")
+    warmed = warm(repo, root, out)
+    if warmed is not None:
+        print(f"warmed   the caches (tools/warm.py): {mib(warmed)}")
 
     containers = sorted(p.parent for p in (repo / "sdcard").glob("*/config.json"))
     if not containers:
@@ -363,6 +414,8 @@ def build(repo, out):
     shutil.rmtree(card, ignore_errors=True)
     shutil.copytree(repo / "sdcard", card, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     for container in containers:
+        if warmed is not None:
+            shutil.copytree(out / "cache", card / container.name / "cache")
         image = card / container.name / "rootfs.sqfs"
         subprocess.run(["mksquashfs", str(root), str(image), "-comp", "lz4", "-all-root",
                         "-noappend", "-quiet"], check=True)

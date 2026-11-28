@@ -29,7 +29,7 @@
 # mount points found; lib/'s packages in the root's site-packages; qemu's
 # absence refused with the apt line; a wheel installed as pip would (its
 # .data's libraries beside it, nothing outside site-packages); the chroot's
-# command line (sudo, a mount namespace, /dev, /proc, binds, this user, a
+# command line (sudo, a mount namespace, /dev, /dev/shm, /proc, binds, this user, a
 # clean environment); the compiler flags for the Cortex-A9.
 
 import gzip
@@ -190,13 +190,14 @@ class Chroot(unittest.TestCase):
         self.assertEqual(argv[:6], ["sudo", "unshare", "--mount", "--", "sh", "-ec"])
         script = argv[6].splitlines()
         self.assertEqual(script[0], f"mount --bind /dev {root}/dev")
-        self.assertEqual(script[1], f"mount -t proc proc {root}/proc")
-        self.assertEqual(script[2], f"mount --bind {Path(d) / 'root'} {root}/mnt/target")
-        self.assertTrue(script[3].startswith(f"exec chroot --userspec={os.getuid()}:{os.getgid()} {root} "
+        self.assertEqual(script[1], f"mount -t tmpfs -o mode=1777,size=64m tmpfs {root}/dev/shm")
+        self.assertEqual(script[2], f"mount -t proc proc {root}/proc")
+        self.assertEqual(script[3], f"mount --bind {Path(d) / 'root'} {root}/mnt/target")
+        self.assertTrue(script[4].startswith(f"exec chroot --userspec={os.getuid()}:{os.getgid()} {root} "
                                              "/usr/bin/env -i "))
-        self.assertIn("PYTHONDONTWRITEBYTECODE=1", script[3])
-        self.assertIn("'A=b c'", script[3])
-        self.assertTrue(script[3].endswith("python3 -c 'print(1)'"))
+        self.assertIn("PYTHONDONTWRITEBYTECODE=1", script[4])
+        self.assertIn("'A=b c'", script[4])
+        self.assertTrue(script[4].endswith("python3 -c 'print(1)'"))
 
     def test_flags_for_the_board(self):
         self.assertEqual(build.CFLAGS, "-O2 -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard")

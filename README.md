@@ -173,6 +173,10 @@ Jupyter notebooks.
   documentation, headers, sources, type stubs, caches: [tools/strip.py](tools/strip.py) lists
   every rule) and the libraries' symbols, with the board's own `strip`; the hello world's root
   goes from 65 to 60 MiB, its squashfs is 33 MiB.
+- **Fast to start.** The build compiles the bytecode of what comes from PyPI (the board's root
+  is read-only: Python would compile it again at every start) and can make caches ahead
+  (`tools/warm.py`, onto the card as `cache/`);
+  [building on Ubuntu](docs/build-on-ubuntu.md#2-what-it-does) says how.
 - **Trust.** A card is trusted like the board's console: [`AUTOEXEC.BAT`](sdcard/AUTOEXEC.BAT) runs as the board's user
   `zesdr`, who may use `sudo`. Put in only cards you made.
 - **The register's offset** ([`registers.json`](sdcard/HELLO/www/registers.json)) does not depend on the gateware's build: ZeSDR

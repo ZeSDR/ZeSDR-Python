@@ -4,121 +4,144 @@
 # Alpine has moved one on); read by tools/build.py.
 
 release: v3.24
-arch: armhf
+arch: armv7
 want: [python3, py3-numpy, pyc]
 leave_out: [py3-numpy-tests]
+check: [numpy, zesdr]
+build_want: [binutils]
 minirootfs:
-  file: alpine-minirootfs-3.24.4-armhf.tar.gz
-  url: https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/armhf/alpine-minirootfs-3.24.4-armhf.tar.gz
-  sha256: 5d3c3debe55cbfca4f5b4252b0a3a7f75434bb6b6e3e1859fe917e02a4a326ed
+  file: alpine-minirootfs-3.24.4-armv7.tar.gz
+  url: https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/armv7/alpine-minirootfs-3.24.4-armv7.tar.gz
+  sha256: 2054061dafea7fe4cd38015701ee77119e780dd0382d0c32fad56986fe31b699
 packages:
   - name: gdbm
     version: 1.26-r0
     file: gdbm-1.26-r0.apk
-    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/gdbm-1.26-r0.apk
-    sha256: be33fac4b7b93b3aa50c8d98b5a9b7b1fd3b7c928e6f773218bc9f5baa06ef66
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/gdbm-1.26-r0.apk
+    sha256: 17f598e635dc40a9a8d026c712a83fe03204564248b2861600a1e3c7ff71969f
   - name: libbz2
     version: 1.0.8-r6
     file: libbz2-1.0.8-r6.apk
-    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/libbz2-1.0.8-r6.apk
-    sha256: 2a27dba9b9bd3dc25b3e25ef7a4ea8be5a6dc5b25c67c857be0c82576798df92
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/libbz2-1.0.8-r6.apk
+    sha256: 48fca2fa2942653900a94deeac8119bdd8c404c6f97fa03be1a6eb3dbafec244
   - name: libexpat
     version: 2.11.0-r0
     file: libexpat-2.11.0-r0.apk
-    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/libexpat-2.11.0-r0.apk
-    sha256: 774d60fa3bb95cf64ca37d8d725942eced3dbed62d13b177d749bb8aebf8e252
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/libexpat-2.11.0-r0.apk
+    sha256: d8403b2f3d330c284e65156d1bc57d8f562289d4d192b0dde0cc12b14044bb40
   - name: libffi
     version: 3.8.2-r0
     file: libffi-3.8.2-r0.apk
-    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/libffi-3.8.2-r0.apk
-    sha256: 399c43de2f8fa705d7f8ebfa543d5e5f7a998376a23a3cb8530ccc0fd93d1142
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/libffi-3.8.2-r0.apk
+    sha256: e90550be8b94480b452949c8e612a7f0aab19aea2931e50c7639db556eed3f68
   - name: libgcc
     version: 15.2.0-r5
     file: libgcc-15.2.0-r5.apk
-    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/libgcc-15.2.0-r5.apk
-    sha256: bec8d209054b2431407d0893c7af4f2bea89af4045a7d55cd394c3e36d021df8
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/libgcc-15.2.0-r5.apk
+    sha256: 70aa586717f20bf57f80c06d454712095964261c02c92f8d3a120a0aecd05934
   - name: libgfortran
     version: 15.2.0-r5
     file: libgfortran-15.2.0-r5.apk
-    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/libgfortran-15.2.0-r5.apk
-    sha256: 667258a28f2b51232f00550a4c25316674c62cb6d9adbbc73f89170664a8e5f3
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/libgfortran-15.2.0-r5.apk
+    sha256: a52eff66c37f0e2127b413701bf41f4090f0c245e130e10ac62748a262d96fd1
   - name: libncursesw
     version: 6.6_p20260516-r0
     file: libncursesw-6.6_p20260516-r0.apk
-    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/libncursesw-6.6_p20260516-r0.apk
-    sha256: 594d7340ce5381a9a7770cd056eec66eecebaa4f8a1bad90323344d1153d7b61
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/libncursesw-6.6_p20260516-r0.apk
+    sha256: c58cc03abe88cc770d11c5b63b423f6b2099ee6319e2d5b72b71d767d125a39c
   - name: libpanelw
     version: 6.6_p20260516-r0
     file: libpanelw-6.6_p20260516-r0.apk
-    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/libpanelw-6.6_p20260516-r0.apk
-    sha256: 8b455407ff3c8c27b7406678cf92e36e21f3645b0b675d41b55a28e0ab06e313
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/libpanelw-6.6_p20260516-r0.apk
+    sha256: 188ab20ed6a84c68d8d7e6e3e76d5ccc08e4ecc60e784145df2f99d6afbf1f92
   - name: libstdc++
     version: 15.2.0-r5
     file: libstdc++-15.2.0-r5.apk
-    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/libstdc%2B%2B-15.2.0-r5.apk
-    sha256: cb6bd9b4399e0b84de874a1f83056f1ceee940eceb1dc1a0c4bfdca200d837af
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/libstdc%2B%2B-15.2.0-r5.apk
+    sha256: c57f103f92812e2c6c8fb81ffa61df3dcb08a49917a2284aff64bddeade6f310
   - name: mpdecimal
     version: 4.0.1-r0
     file: mpdecimal-4.0.1-r0.apk
-    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/mpdecimal-4.0.1-r0.apk
-    sha256: 4c422b5fc46327cba68fb5447bb0f521da60431441155cb2aafdbd22771a1a7b
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/mpdecimal-4.0.1-r0.apk
+    sha256: 4b7d3d42be58eec59e08bd0a3d9b17c83358d643301eb8fa55de2e4439da4241
   - name: ncurses-terminfo-base
     version: 6.6_p20260516-r0
     file: ncurses-terminfo-base-6.6_p20260516-r0.apk
-    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/ncurses-terminfo-base-6.6_p20260516-r0.apk
-    sha256: bc826ef26270a750079ab83db46ab5e05b41d89012187422fee24598a0977ae0
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/ncurses-terminfo-base-6.6_p20260516-r0.apk
+    sha256: ae9f8408f746583c8da79f3dc24663ca058c9b12eec6c1a028ad1dea538629bb
   - name: openblas
     version: 0.3.30-r2
     file: openblas-0.3.30-r2.apk
-    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armhf/openblas-0.3.30-r2.apk
-    sha256: 0c81f9af11f63720c2c9ba6a7a4e93495f41f7baeb949d424ebc45ab5be9b298
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armv7/openblas-0.3.30-r2.apk
+    sha256: 2c57b4f9ef8a58ec5041bcbb8ac0aeb2295327b60d35f5df9b0f85fafce21fb6
   - name: py3-numpy
     version: 2.4.6-r0
     file: py3-numpy-2.4.6-r0.apk
-    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armhf/py3-numpy-2.4.6-r0.apk
-    sha256: cd45f58d28c03dea8fe966a62123ddddedfb49eb9bae38a92fa3b8284d50e1f6
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armv7/py3-numpy-2.4.6-r0.apk
+    sha256: eb01b1231e3fc028403002d4a204a77c3b3e13a6e173086a7fd5e4ea747b87fe
   - name: py3-numpy-pyc
     version: 2.4.6-r0
     file: py3-numpy-pyc-2.4.6-r0.apk
-    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armhf/py3-numpy-pyc-2.4.6-r0.apk
-    sha256: 9070ee83738810d73f9432b1240d8f6371b2cfcc9938753ce5d94be081474ca4
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armv7/py3-numpy-pyc-2.4.6-r0.apk
+    sha256: 3a9fb6f19d54f4e53864746323d63452865b95f84ce60403c1f90c63160ec952
   - name: pyc
     version: 3.14.10-r2
     file: pyc-3.14.10-r2.apk
-    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/pyc-3.14.10-r2.apk
-    sha256: 7246e2a032325e74596ceaad3aba4a55c0c1f1585bdaf52a322c4b96d806f2d2
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/pyc-3.14.10-r2.apk
+    sha256: ddddc5f5aa64f166f2d1fdd38d87849e206c48108271ce15e7f5b75f2c493860
   - name: python3
     version: 3.14.10-r2
     file: python3-3.14.10-r2.apk
-    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/python3-3.14.10-r2.apk
-    sha256: 36ba300edb68e6d5f31c2fe571d3569460b70d96ea30bfa05a7dfebbfb9bb157
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/python3-3.14.10-r2.apk
+    sha256: 49b20efa4bc8e41c6d84db6ff08713ef58cb1b86ca20b856af1af73fe9dd8ff2
   - name: python3-ndbm
     version: 3.14.10-r3
     file: python3-ndbm-3.14.10-r3.apk
-    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/python3-ndbm-3.14.10-r3.apk
-    sha256: 3a2e1e391c0fc80188fa96cb35a8f613a7b5a2348e4ed00642d7d499bc58c266
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/python3-ndbm-3.14.10-r3.apk
+    sha256: 3aa5c7c6cd38af946e9b4d1f81653b70dff59bdd87f27afeeec605a04e6747b7
   - name: python3-pyc
     version: 3.14.10-r2
     file: python3-pyc-3.14.10-r2.apk
-    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/python3-pyc-3.14.10-r2.apk
-    sha256: 349d9261240d66ae7dce5694d7315b879f11572322f707e9ccb5259d5da4116b
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/python3-pyc-3.14.10-r2.apk
+    sha256: 9d69a214765952086c3713ddf694f90c25b77190334379da9fd44399834050e2
   - name: python3-pycache-pyc0
     version: 3.14.10-r2
     file: python3-pycache-pyc0-3.14.10-r2.apk
-    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/python3-pycache-pyc0-3.14.10-r2.apk
-    sha256: 5b82551b105e247d17c07105c842bc7c3f4990a8ac1ca5154268c3bb9a250475
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/python3-pycache-pyc0-3.14.10-r2.apk
+    sha256: 0e38e7e2ee2478de002bb142d88a55725458ee6d8adba256418bd70adde20590
   - name: readline
     version: 8.3.3-r1
     file: readline-8.3.3-r1.apk
-    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/readline-8.3.3-r1.apk
-    sha256: 76d97563e075134b56015602a72c36c380be276e062dde7b99683c6a94007d9a
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/readline-8.3.3-r1.apk
+    sha256: c74b5824b5ca5a86ba707f37346626d92bad92d807a538e12fca4d71cbb2ef1b
   - name: sqlite-libs
     version: 3.53.4-r0
     file: sqlite-libs-3.53.4-r0.apk
-    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/sqlite-libs-3.53.4-r0.apk
-    sha256: 527b1eb528768b025252d35b9bbd9f28abb4c4594b5ea800f3e63efa6e0826dc
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/sqlite-libs-3.53.4-r0.apk
+    sha256: ece9026db6eb4688fc2127f86808b7c504a6307acfc6f24baac9f5d0d3745d4b
   - name: xz-libs
     version: 5.8.4-r0
     file: xz-libs-5.8.4-r0.apk
-    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/xz-libs-5.8.4-r0.apk
-    sha256: 5a2e33f7482eb326c87791afeb7fd0a32ee2d7e1a3175c7e0d49da06feac0a48
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/xz-libs-5.8.4-r0.apk
+    sha256: b784e85dfcf30cfc39ae2fdcae719a12f3de3b7a0ecfc7cfa77230626ec320f9
+build_packages:
+  - name: binutils
+    version: 2.45.1-r1
+    file: binutils-2.45.1-r1.apk
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/binutils-2.45.1-r1.apk
+    sha256: a26ba698213c0509afb7444beaeae1f8d69dbe0d6bd336c1b8c180ae322fb284
+  - name: jansson
+    version: 2.15.0-r0
+    file: jansson-2.15.0-r0.apk
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/jansson-2.15.0-r0.apk
+    sha256: 448a028a84226bb710d5101e8ead9f652ef0e6e5e2abde7b13378e25a2c87d42
+  - name: py3-numpy-tests
+    version: 2.4.6-r0
+    file: py3-numpy-tests-2.4.6-r0.apk
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armv7/py3-numpy-tests-2.4.6-r0.apk
+    sha256: 625c36aa847a81872427219b098370e397e0f20d547a725f0edaf2fbf9bd28b5
+  - name: zstd-libs
+    version: 1.6.0-r1
+    file: zstd-libs-1.6.0-r1.apk
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/zstd-libs-1.6.0-r1.apk
+    sha256: 0ffea5b968b4452711f0f7d22bc5e5fd537fd3f719f103a5b0646d95fb1d56d1

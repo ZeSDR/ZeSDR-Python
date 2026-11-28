@@ -24,32 +24,49 @@
 # What it does, on Ubuntu only (the same build on one's own computer and in
 # GitHub Actions):
 #   1. checks the computer: Ubuntu, Python 3.11 or later, mksquashfs with
-#      LZ4; for what is missing it prints the line that installs it
-#      (sudo apt-get install ...) and stops;
-#   2. downloads every file of packages.yaml into build/downloads, checked
+#      LZ4, qemu's user-mode emulation registered for ARM, sudo; for what is
+#      missing it prints the line that installs it (sudo apt-get install
+#      ...) and stops;
+#   2. downloads every file of packages.yaml into build/downloads/ARCH, checked
 #      against its SHA-256 (a file already there and matching is kept; one
 #      that does not match is refused and removed);
 #   3. unpacks them into build/root: the mini root filesystem, then each
 #      package (an .apk is gzip-compressed tar segments one after another;
 #      Alpine's metadata files are left out, nothing of a package is run);
-#      the Python packages of lib/ (zesdr: the radio) into its
-#      site-packages; the mount points config.json names are made;
-#   4. makes the root a squashfs, LZ4 (the fastest to read on the board),
-#      owned by root, as rootfs.sqfs in each container directory of the
-#      card (the directories of sdcard/ with a config.json);
-#   5. copies sdcard/ beside it into build/sdcard and writes
+#      the Python packages of lib/ (zesdr: the radio) and pypi:'s pure
+#      wheels into its site-packages;
+#   4. a builder root in build/builder: the root and build_packages (strip,
+#      and for sources the compiler and pip); pypi:'s sources (sdists)
+#      compiled there by pip under qemu, for the Cortex-A9 with NEON,
+#      without a cache, and their wheels put into the root;
+#   5. strips the root: strip.py's rules (tests, documentation, headers,
+#      sources, caches, ...), then every library and executable by the
+#      board's own strip under qemu in the builder, which is then removed;
+#      it prints what each step removed;
+#   6. checks it: imports check:'s modules in the root under qemu; a failure
+#      stops the build;
+#   7. the mount points config.json names are made; the root becomes a
+#      squashfs, LZ4 (the fastest to read on the board), owned by root, as
+#      rootfs.sqfs in each container directory of the card (the directories
+#      of sdcard/ with a config.json);
+#   8. copies sdcard/ beside it into build/sdcard and writes
 #      build/zesdr-sdcard.zip, whose root is the card's root.
+# Steps 4 to 6 run the board's programs in a chroot, which needs root:
+# `sudo unshare --mount` (its mounts of /dev and /proc go with it), the
+# programs themselves as the user who runs build.py.
 #
 # Inputs: packages.yaml, lib/, sdcard/. Outputs: build/downloads, build/root,
 # build/sdcard, build/zesdr-sdcard.zip. Exit status: 0 built; 1 a tool
-# missing, not Ubuntu, a download failed or did not match; 2 a wrong command
-# line. Run it from the repository's root:
+# missing, not Ubuntu, a download failed or did not match, a compile or the
+# check failed; 2 a wrong command line. Run it from the repository's root:
 #   tools/build.py
 #   tools/build.py --output /tmp/card
 
 import argparse
 import hashlib
 import json
+import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -61,18 +78,25 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import packages  # noqa: E402
+import strip  # noqa: E402
 
 PYTHON_MIN = (3, 11)
 ZIP_NAME = "zesdr-sdcard.zip"
+BINFMT = Path("/proc/sys/fs/binfmt_misc/qemu-arm")
+APT = "sudo apt-get install squashfs-tools qemu-user qemu-user-binfmt"
+# The board's processor, for what is compiled here: Alpine's own packages
+# are built for any ARMv7 (VFPv3, no NEON at compile time).
+CFLAGS = "-O2 -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard"
 
 
 class BuildError(Exception):
     """Something the build cannot go on without, said in a sentence."""
 
 
-def check_system(os_release=Path("/etc/os-release")):
-    """Ubuntu, Python 3.11 or later, mksquashfs with LZ4: the sentences for
-    what is missing (an empty list when all is there)."""
+def check_system(os_release=Path("/etc/os-release"), binfmt=BINFMT):
+    """Ubuntu, Python 3.11 or later, mksquashfs with LZ4, qemu for ARM and
+    sudo: the sentences for what is missing (an empty list when all is
+    there)."""
     problems = []
     try:
         fields = dict(line.split("=", 1) for line in os_release.read_text().splitlines() if "=" in line)
@@ -88,11 +112,18 @@ def check_system(os_release=Path("/etc/os-release")):
                         "sudo apt-get install python3")
     mksquashfs = shutil.which("mksquashfs")
     if not mksquashfs:
-        problems.append("mksquashfs is missing: sudo apt-get install squashfs-tools")
-    else:
-        if not lz4_works(mksquashfs):
-            problems.append("this mksquashfs has no LZ4 (Ubuntu 24.04's has not): build on Ubuntu "
-                            "26.04 or later, or with GitHub Actions: docs/build-on-github.md")
+        problems.append(f"mksquashfs is missing: {APT}")
+    elif not lz4_works(mksquashfs):
+        problems.append("this mksquashfs has no LZ4 (Ubuntu 24.04's has not): build on Ubuntu "
+                        "26.04 or later, or with GitHub Actions: docs/build-on-github.md")
+    try:
+        enabled = binfmt.read_text().splitlines()[0] == "enabled"
+    except (OSError, IndexError):
+        enabled = False
+    if not enabled:
+        problems.append(f"qemu does not run ARM programs here (no {binfmt}): {APT}")
+    if not shutil.which("sudo"):
+        problems.append("sudo is missing: the board's programs run in a chroot, which needs it")
     return problems
 
 
@@ -147,10 +178,124 @@ def _safe(member, dest):
 
 def unpack(archive, root):
     """A .tar.gz or an .apk (gzip tar segments one after another) into root;
-    Alpine's metadata files (.PKGINFO, .SIGN.*, install scripts) left out."""
+    Alpine's metadata files (.PKGINFO, .SIGN.*, install scripts) left out; a
+    link already there where the archive has a file is replaced by it."""
     with tarfile.open(archive, "r:gz", ignore_zeros=True) as tar:
         members = [m for m in tar if not Path(m.name).name.startswith(".") or "/" in m.name.lstrip("./")]
+        for m in members:                       # A file replaces a link (BusyBox's), as apk does.
+            target = root / m.name.lstrip("./")
+            if not m.isdir() and target.is_symlink():
+                target.unlink()
         tar.extractall(root, members=members, filter=_safe)
+
+
+def site_packages(root):
+    sites = sorted(root.glob("usr/lib/python3.*/site-packages"))
+    if not sites:
+        raise BuildError("the root has no Python (python3 in packages.yaml)")
+    return sites[-1]
+
+
+def install_library(lib, root):
+    """The packages in lib/ (zesdr, the radio's) into the root's Python,
+    its site-packages, without compiled files."""
+    site = site_packages(root)
+    for package in sorted(p for p in lib.iterdir() if (p / "__init__.py").exists()):
+        shutil.copytree(package, site / package.name, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+
+
+def install_wheel(wheel, root):
+    """A wheel into the root's site-packages, as pip would without scripts:
+    its .data's purelib and platlib beside the rest, its scripts left out
+    (programs run as python3 -m NAME)."""
+    site = site_packages(root)
+    with zipfile.ZipFile(wheel) as z:
+        for member in z.infolist():
+            parts = Path(member.filename).parts
+            if not parts or member.is_dir() or ".." in parts:
+                continue
+            if parts[0].endswith(".data"):
+                if len(parts) < 3 or parts[1] not in ("purelib", "platlib"):
+                    continue
+                target = site.joinpath(*parts[2:])
+            else:
+                target = site.joinpath(*parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(member) as src, open(target, "wb") as out:
+                shutil.copyfileobj(src, out)
+
+
+def chroot_command(root, argv, env=(), binds=()):
+    """The command line that runs argv in root as this user, with /dev and
+    /proc mounted, and (source, target below root) bound, in a mount
+    namespace of its own, so that nothing stays mounted."""
+    lines = [f"mount --bind /dev {shlex.quote(str(root / 'dev'))}",
+             f"mount -t proc proc {shlex.quote(str(root / 'proc'))}"]
+    for source, target in binds:
+        (root / target).mkdir(parents=True, exist_ok=True)
+        lines.append(f"mount --bind {shlex.quote(str(source))} {shlex.quote(str(root / target))}")
+    lines.append(f"exec chroot --userspec={os.getuid()}:{os.getgid()} {shlex.quote(str(root))} "
+                 "/usr/bin/env -i " + " ".join(shlex.quote(e) for e in
+                                               ("PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=/tmp",
+                                                "TMPDIR=/tmp", "PYTHONDONTWRITEBYTECODE=1", *env))
+                 + " " + " ".join(shlex.quote(a) for a in argv))
+    return ["sudo", "unshare", "--mount", "--", "sh", "-ec", "\n".join(lines)]
+
+
+def in_chroot(root, argv, what, env=(), binds=()):
+    r = subprocess.run(chroot_command(root, argv, env, binds), capture_output=True, text=True)
+    if r.returncode:
+        raise BuildError(f"{what} failed:\n{(r.stdout + r.stderr).strip()[-3000:]}")
+    return r.stdout
+
+
+def make_builder(root, build_archives, builder):
+    """The builder root: a copy of root with the build packages in it."""
+    shutil.rmtree(builder, ignore_errors=True)
+    shutil.copytree(root, builder, symlinks=True)
+    for archive in build_archives:
+        unpack(archive, builder)
+    (builder / "tmp").chmod(0o755)
+    return builder
+
+
+def compile_sdists(sdists, builder):
+    """A wheel for the board from each source ((path, version)), made by
+    the builder's pip under qemu; their paths. A build requirement the
+    builder lacks stops it (build_want gets it: tools/pin.py --build). The
+    pinned version is given to setuptools-scm, as a source archive has no
+    history to find it in."""
+    src, out = builder / "tmp" / "src", builder / "tmp" / "wheels"
+    src.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
+    for sdist, version in sdists:
+        shutil.copy(sdist, src / sdist.name)
+        print(f"compiling {sdist.name} for the board (qemu)")
+        in_chroot(builder, ["python3", "-m", "pip", "wheel", "--no-deps", "--no-build-isolation",
+                            "--check-build-dependencies", "--no-index", "--no-cache-dir",
+                            "--wheel-dir", "/tmp/wheels",
+                            f"/tmp/src/{sdist.name}"], f"compiling {sdist.name}",
+                  env=(f"CFLAGS={CFLAGS}", f"CXXFLAGS={CFLAGS}",
+                       f"SETUPTOOLS_SCM_PRETEND_VERSION={version}"))
+    return sorted(out.glob("*.whl"))
+
+
+def strip_binaries(root, builder):
+    """Every library and executable of the root stripped (--strip-unneeded)
+    by the board's own strip, run under qemu in the builder root, the root
+    bound into it at /mnt/target; what is no ELF file is left as it is."""
+    find = ("find /mnt/target -type f \\( -name '*.so' -o -name '*.so.*' -o -perm -u+x \\) "
+            "-exec strip --strip-unneeded {} + 2>/dev/null; true")
+    in_chroot(builder, ["/bin/sh", "-c", find], "stripping", binds=((root, "mnt/target"),))
+
+
+def check(root, modules):
+    """The modules imported in the root under qemu; BuildError if one fails."""
+    if not modules:
+        return
+    code = "import " + ", ".join(modules) + "; print('ok')"
+    in_chroot(root, ["/usr/bin/python3", "-c", code], f"the check (import {', '.join(modules)})")
 
 
 def mount_points(config):
@@ -162,34 +307,51 @@ def mount_points(config):
             if m["destination"] not in own and not m["destination"].startswith(tuple(d + "/" for d in own))]
 
 
-def install_library(lib, root):
-    """The packages in lib/ (zesdr, the radio's) into the root's Python,
-    its site-packages, without compiled files."""
-    sites = sorted(root.glob("usr/lib/python3.*/site-packages"))
-    if not sites:
-        raise BuildError("the root has no Python (python3 in packages.yaml)")
-    for package in sorted(p for p in lib.iterdir() if (p / "__init__.py").exists()):
-        shutil.copytree(package, sites[-1] / package.name, dirs_exist_ok=True,
-                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+def mib(n):
+    return f"{n / 2**20:.1f} MiB"
 
 
 def build(repo, out):
     """The whole build: out/downloads, out/root, out/sdcard, out/zesdr-sdcard.zip."""
     data = packages.read(repo / "packages.yaml")
-    downloads, root, card = out / "downloads", out / "root", out / "sdcard"
+    downloads = out / "downloads" / data["arch"]       # Alpine's ports share file names.
+    root, card, builder = out / "root", out / "sdcard", out / "builder"
 
-    archives = []
-    for file, url, sha256 in packages.files(data):
-        path, fetched = fetch(file, url, sha256, downloads)
-        print(f"{'fetched' if fetched else 'kept   '}  {file}")
-        archives.append(path)
+    paths = {}
+    for key in ("packages", "build_packages", "pypi"):
+        paths[key] = []
+        for file, url, sha256 in packages.files(data, key):
+            path, fetched = fetch(file, url, sha256, downloads)
+            print(f"{'fetched' if fetched else 'kept   '}  {file}")
+            paths[key].append(path)
 
+    shutil.rmtree(builder, ignore_errors=True)
     shutil.rmtree(root, ignore_errors=True)
     root.mkdir(parents=True)
-    for archive in archives:
+    for archive in paths["packages"]:
         unpack(archive, root)
-
     install_library(repo / "lib", root)
+    wheels = [p for p in paths["pypi"] if p.suffix == ".whl"]
+    versions = {p["file"]: p["version"] for p in data.get("pypi") or []}
+    sdists = [(p, versions[p.name]) for p in paths["pypi"] if p.suffix != ".whl"]
+    for wheel in wheels:
+        install_wheel(wheel, root)
+
+    before = strip.size_of(root)
+    make_builder(root, paths["build_packages"], builder)
+    for wheel in compile_sdists(sdists, builder) if sdists else []:
+        install_wheel(wheel, root)
+        print(f"built    {wheel.name}")
+    for what, removed, count in strip.apply(root, data.get("remove") or []):
+        if count:
+            print(f"stripped {what}: {count} paths, {mib(removed)}")
+    unstripped = strip.size_of(root)
+    strip_binaries(root, builder)
+    shutil.rmtree(builder)
+    print(f"stripped the binaries' symbols: {mib(unstripped - strip.size_of(root))}")
+    print(f"the root: {mib(before)} -> {mib(strip.size_of(root))}")
+    check(root, data.get("check") or [])
+    print(f"checked  import {', '.join(data.get('check') or [])}: ok")
 
     containers = sorted(p.parent for p in (repo / "sdcard").glob("*/config.json"))
     if not containers:
@@ -204,7 +366,7 @@ def build(repo, out):
         image = card / container.name / "rootfs.sqfs"
         subprocess.run(["mksquashfs", str(root), str(image), "-comp", "lz4", "-all-root",
                         "-noappend", "-quiet"], check=True)
-        print(f"built    {image.relative_to(out)}: {image.stat().st_size / 2**20:.1f} MiB")
+        print(f"built    {image.relative_to(out)}: {mib(image.stat().st_size)}")
 
     zip_path = out / ZIP_NAME
     with zipfile.ZipFile(zip_path, "w") as z:
@@ -212,7 +374,7 @@ def build(repo, out):
             if path.is_file():
                 kind = zipfile.ZIP_STORED if path.suffix == ".sqfs" else zipfile.ZIP_DEFLATED
                 z.write(path, path.relative_to(card), compress_type=kind)
-    print(f"the card: {zip_path} ({zip_path.stat().st_size / 2**20:.1f} MiB): "
+    print(f"the card: {zip_path} ({mib(zip_path.stat().st_size)}): "
           "unzip it onto the root of a FAT32 microSD card")
     return zip_path
 
@@ -225,7 +387,7 @@ def main(argv=None):
                "  tools/build.py                   build into build/\n"
                "  tools/build.py --output /tmp/x   build elsewhere\n"
                "exit status: 0 built, 1 a tool missing, not Ubuntu, a download failed or did "
-               "not match, 2 a wrong command line",
+               "not match, a compile or the check failed, 2 a wrong command line",
         formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--output", default=Path("build"), type=Path,
                         help="where the build goes (default: build)")

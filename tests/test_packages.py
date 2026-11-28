@@ -54,6 +54,18 @@ class Packages(unittest.TestCase):
             self.assertIn("leave_out: [py3-qt5, x]\n", path.read_text())
             self.assertEqual(packages.read(path)["leave_out"], ["py3-qt5", "x"])
 
+    def test_builder_pypi_and_check(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "packages.yaml"
+            entry = {"name": "msgspec", "version": "0.22.0", "file": "msgspec-0.22.0.tar.gz",
+                     "url": "https://x/msgspec-0.22.0.tar.gz", "sha256": "dd"}
+            data = dict(DATA, check=["numpy", "zesdr"], build_want=["binutils"],
+                        build_packages=[dict(entry, name="binutils", file="b.apk")], pypi=[entry])
+            packages.write(path, data)
+            self.assertEqual(packages.read(path), data)
+            self.assertEqual(packages.files(data, "pypi"), [("msgspec-0.22.0.tar.gz", entry["url"], "dd")])
+            self.assertEqual(packages.files(data, "build_packages"), [("b.apk", entry["url"], "dd")])
+
     def test_files_minirootfs_first(self):
         self.assertEqual(packages.files(DATA)[0], ("m.tar.gz", "https://x/m.tar.gz", "aa"))
         self.assertEqual(len(packages.files(DATA)), 3)

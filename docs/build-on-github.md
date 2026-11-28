@@ -16,9 +16,12 @@ git push
 On your repository's GitHub page, open **Actions**. The run for your push is at the top, named
 after your commit. It takes about a minute:
 
-1. it installs `squashfs-tools`, which the build needs;
+1. it installs what the build needs: `squashfs-tools`, and qemu's user-mode emulation
+   (`qemu-user`, `qemu-user-binfmt`), with which it runs the board's own programs;
 2. it runs `python3 tools/build.py`, the same build as on an Ubuntu computer: downloads the
-   packages of `packages.yaml`, checks every one against its SHA-256, and makes the card;
+   packages of [`packages.yaml`](../packages.yaml), checks every one against its SHA-256, compiles what comes from
+   PyPI as source for the board, strips the root, checks that its modules import with the
+   board's Python, and makes the card;
 3. it runs the tests;
 4. it keeps the card as the artifact `zesdr-sdcard`.
 
@@ -51,5 +54,5 @@ Open the failed run and the step with the red cross; its log names the cause:
 
 | Step | Usually |
 |---|---|
-| Build the card | a download: Alpine has moved a package on (`tools/pin.py`, then commit `packages.yaml`), or a SHA-256 that does not match (`packages.yaml` edited by hand: run `tools/pin.py`) |
+| Build the card | a download: Alpine has moved a package on ([`tools/pin.py`](../tools/pin.py), then commit [`packages.yaml`](../packages.yaml)), or a SHA-256 that does not match ([`packages.yaml`](../packages.yaml) edited by hand: run [`tools/pin.py`](../tools/pin.py)); a compile or the check that failed: its output is in the log ([building on Ubuntu](build-on-ubuntu.md#when-it-fails) has the causes) |
 | Test | your change broke a test: run them on your computer, `python3 -m unittest discover -s tests` |

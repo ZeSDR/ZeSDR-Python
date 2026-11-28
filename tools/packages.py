@@ -22,13 +22,16 @@
 #
 # packages.yaml is written by pin.py and read by build.py, in a small
 # subset of YAML that needs no YAML library: comments, "key: value" at the
-# top, one mapping (minirootfs) and one list of mappings (packages) indented
-# below their key, want and leave_out as flow lists ([a, b]). For example:
+# top, one mapping (minirootfs) and lists of mappings (packages,
+# build_packages, pypi) indented below their key, want, leave_out, check,
+# build_want and remove as flow lists ([a, b]). For example:
 #
 #   release: v3.24
-#   arch: armhf
+#   arch: armv7
 #   want: [python3, py3-numpy, pyc]
 #   leave_out: [py3-qt5]
+#   check: [numpy, zesdr]
+#   build_want: [build-base, python3-dev]
 #   minirootfs:
 #     file: alpine-minirootfs-3.24.4-armhf.tar.gz
 #     url: https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/armhf/...
@@ -63,8 +66,9 @@ def _scalar(text):
 
 
 def parse(text):
-    """packages.yaml's text: a dict with release, arch, want, leave_out (when
-    there are any), minirootfs (a dict) and packages (a list of dicts)."""
+    """packages.yaml's text: a dict with release, arch, want, leave_out,
+    check and build_want (when there are any), minirootfs (a dict), packages,
+    build_packages and pypi (lists of dicts)."""
     data, key, item = {}, None, None
     for number, line in enumerate(text.splitlines(), 1):
         if not line.strip() or line.lstrip().startswith("#"):
@@ -111,20 +115,23 @@ def write(path, data):
     for key in ("release", "arch"):
         lines.append(f"{key}: {data[key]}")
     lines.append(f"want: [{', '.join(data['want'])}]")
-    if data.get("leave_out"):
-        lines.append(f"leave_out: [{', '.join(data['leave_out'])}]")
+    for key in ("leave_out", "check", "build_want", "remove"):
+        if data.get(key):
+            lines.append(f"{key}: [{', '.join(data[key])}]")
     lines.append("minirootfs:")
     for field in ("file", "url", "sha256"):
         lines.append(f"  {field}: {data['minirootfs'][field]}")
-    lines.append("packages:")
-    for package in data["packages"]:
-        for n, field in enumerate(FIELDS):
-            lines.append(f"  {'- ' if n == 0 else '  '}{field}: {package[field]}")
+    for key in ("packages", "build_packages", "pypi"):
+        if key == "packages" or data.get(key):
+            lines.append(f"{key}:")
+        for package in data.get(key) or []:
+            for n, field in enumerate(FIELDS):
+                lines.append(f"  {'- ' if n == 0 else '  '}{field}: {package[field]}")
     Path(path).write_text("\n".join(lines) + "\n")
 
 
-def files(data):
-    """Every file the root is made of: (file, url, sha256), the minirootfs
-    first."""
-    entries = [data["minirootfs"]] + list(data.get("packages") or [])
+def files(data, key="packages"):
+    """Every file of a list (packages, build_packages, pypi): (file, url,
+    sha256), for packages the minirootfs first."""
+    entries = ([data["minirootfs"]] if key == "packages" else []) + list(data.get(key) or [])
     return [(e["file"], e["url"], e["sha256"]) for e in entries]

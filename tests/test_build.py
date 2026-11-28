@@ -25,8 +25,12 @@
 # it); a download whose SHA-256 differs refused and not kept, one that
 # matches kept and not fetched again; an .apk (gzip tar segments one after
 # another) unpacked whole, its metadata files left out, an absolute
-# symbolic link kept; config.json's mount points found; lib/'s packages in
-# the root's site-packages.
+# symbolic link kept, a file replacing a link already there; config.json's
+# mount points found; lib/'s packages in the root's site-packages; qemu's
+# absence refused with the apt line; a wheel installed as pip would (its
+# .data's libraries beside it, nothing outside site-packages); the chroot's
+# command line (sudo, a mount namespace, /dev, /proc, binds, this user, a
+# clean environment); the compiler flags for the Cortex-A9.
 
 import gzip
 import hashlib
@@ -74,7 +78,18 @@ class System(unittest.TestCase):
         r = subprocess.run([sys.executable, str(ROOT / "tools" / "build.py")], capture_output=True, text=True,
                            env={**os.environ, "PATH": "/nonexistent"}, cwd=ROOT, timeout=60)
         self.assertEqual(r.returncode, 1)
-        self.assertIn("mksquashfs is missing: sudo apt-get install squashfs-tools", r.stderr)
+        self.assertIn("mksquashfs is missing: sudo apt-get install squashfs-tools qemu-user "
+                      "qemu-user-binfmt", r.stderr)
+
+    def test_no_qemu(self):
+        with tempfile.TemporaryDirectory() as d:
+            release = Path(d) / "os-release"
+            release.write_text("ID=ubuntu\n")
+            problems = build.check_system(release, binfmt=Path(d) / "qemu-arm")
+            self.assertTrue(any("qemu does not run ARM programs here" in p and "qemu-user-binfmt" in p
+                                for p in problems), problems)
+            (Path(d) / "qemu-arm").write_text("disabled\n")
+            self.assertTrue(any("qemu does not run" in p for p in build.check_system(release, Path(d) / "qemu-arm")))
 
 
 class Fetch(unittest.TestCase):
@@ -138,6 +153,68 @@ class Library(unittest.TestCase):
                              ["__init__.py", "iq.py", "radio.py", "spectrum_engine.py"])
             with self.assertRaises(build.BuildError):
                 build.install_library(ROOT / "lib", Path(d) / "empty")
+
+
+class Wheels(unittest.TestCase):
+    def test_install(self):
+        # The package and its dist-info into site-packages, .data's purelib and
+        # platlib beside them, its scripts and headers left out.
+        import zipfile
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / "root"
+            site = root / "usr/lib/python3.14/site-packages"
+            site.mkdir(parents=True)
+            wheel = Path(d) / "x-1.0-py3-none-any.whl"
+            with zipfile.ZipFile(wheel, "w") as z:
+                z.writestr("x/__init__.py", "X = 1\n")
+                z.writestr("x-1.0.dist-info/METADATA", "Name: x\n")
+                z.writestr("x-1.0.data/purelib/y.py", "Y = 2\n")
+                z.writestr("x-1.0.data/scripts/x", "#!python\n")
+                z.writestr("x-1.0.data/headers/x.h", "")
+                z.writestr("../evil", "")
+            build.install_wheel(wheel, root)
+            self.assertEqual(sorted(p.relative_to(site).as_posix() for p in site.rglob("*") if p.is_file()),
+                             ["x-1.0.dist-info/METADATA", "x/__init__.py", "y.py"])
+            self.assertFalse((Path(d) / "evil").exists())
+
+
+class Chroot(unittest.TestCase):
+    def test_command(self):
+        # sudo, a mount namespace of its own, /dev and /proc, the binds, then
+        # chroot as this user with a clean environment.
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / "builder"
+            argv = build.chroot_command(root, ["python3", "-c", "print(1)"], env=("A=b c",),
+                                        binds=((Path(d) / "root", "mnt/target"),))
+            self.assertTrue((root / "mnt/target").is_dir())
+        self.assertEqual(argv[:6], ["sudo", "unshare", "--mount", "--", "sh", "-ec"])
+        script = argv[6].splitlines()
+        self.assertEqual(script[0], f"mount --bind /dev {root}/dev")
+        self.assertEqual(script[1], f"mount -t proc proc {root}/proc")
+        self.assertEqual(script[2], f"mount --bind {Path(d) / 'root'} {root}/mnt/target")
+        self.assertTrue(script[3].startswith(f"exec chroot --userspec={os.getuid()}:{os.getgid()} {root} "
+                                             "/usr/bin/env -i "))
+        self.assertIn("PYTHONDONTWRITEBYTECODE=1", script[3])
+        self.assertIn("'A=b c'", script[3])
+        self.assertTrue(script[3].endswith("python3 -c 'print(1)'"))
+
+    def test_flags_for_the_board(self):
+        self.assertEqual(build.CFLAGS, "-O2 -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard")
+
+
+class UnpackOverLink(unittest.TestCase):
+    def test_file_replaces_link(self):
+        # binutils' strings over BusyBox's link of the same name.
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            root = d / "root"
+            (root / "usr/bin").mkdir(parents=True)
+            (root / "usr/bin/strings").symlink_to("/bin/busybox")
+            apk = d / "b.apk"
+            apk.write_bytes(segment({"usr/bin/strings": b"ELF"}))
+            build.unpack(apk, root)
+            self.assertFalse((root / "usr/bin/strings").is_symlink())
+            self.assertEqual((root / "usr/bin/strings").read_bytes(), b"ELF")
 
 
 if __name__ == "__main__":

@@ -23,7 +23,8 @@
 # by what packages provide (so:, cmd:), conflicts (!) ignored, what is
 # installed already left out, install_if packages added when all their
 # conditions are present (the *-pyc ones), a package left out never taken,
-# an unknown dependency refused.
+# an unknown dependency refused; from PyPI the pure wheel or else the
+# source, never a compiled wheel; the requirements nothing covers.
 
 import sys
 import unittest
@@ -85,6 +86,35 @@ class Resolve(unittest.TestCase):
     def test_unknown(self):
         with self.assertRaises(KeyError):
             pin.resolve(INDEX, ["py3-nonexistent"], installed=set())
+
+
+def release(*files):
+    return {"urls": [{"packagetype": t, "filename": f} for t, f in files]}
+
+
+class PyPI(unittest.TestCase):
+    def test_pure_wheel_else_source(self):
+        # A py3-none-any wheel is taken; a compiled one never; else the source.
+        self.assertEqual(pin.pypi_file(release(("sdist", "m-1.tar.gz"),
+                                               ("bdist_wheel", "m-1-py3-none-any.whl")))["filename"],
+                         "m-1-py3-none-any.whl")
+        self.assertEqual(pin.pypi_file(release(("bdist_wheel", "x-1-cp314-cp314-musllinux_1_2_armv7l.whl"),
+                                               ("sdist", "x-1.tar.gz")))["filename"], "x-1.tar.gz")
+        self.assertEqual(pin.pypi_file(release(("bdist_wheel", "y-1-py2.py3-none-any.whl")))["filename"],
+                         "y-1-py2.py3-none-any.whl")
+        self.assertIsNone(pin.pypi_file(release(("bdist_wheel", "z-1-cp314-cp314-win_amd64.whl"))))
+
+    def test_unmet(self):
+        # Requirements no Alpine package (py3-NAME or NAME) nor pin covers;
+        # extras and emscripten-only ones are not needed.
+        covered = pin.covered_by({"py3-click", "uvicorn", "py3-python-multipart"}, ["Narwhals"])
+        requires = ["click<9,>=8.0; sys_platform != \"emscripten\"", "uvicorn>=0.23.0",
+                    "python_multipart>=0.0.18", "narwhals>=2.0.0", "msgspec>=0.22.0",
+                    "duckdb>=1.0.0; extra == \"sql\"", "pyodide; sys_platform == \"emscripten\""]
+        self.assertEqual(pin.unmet(requires, covered), ["msgspec>=0.22.0"])
+        covered = pin.covered_by({"py3-yaml", "py3-dateutil"}, [])
+        self.assertEqual(pin.unmet(["pyyaml>=6", "python-dateutil", "PyYAML"], covered), [])
+        self.assertEqual(pin.normalized("Python_Multipart.X"), "python-multipart-x")
 
 
 if __name__ == "__main__":

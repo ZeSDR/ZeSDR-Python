@@ -28,41 +28,58 @@ cd <your-repository>
 
 ### 2. Change the application
 
-Everything that goes onto the card is in `sdcard/`:
+Everything that goes onto the card is in [`sdcard/`](sdcard):
 
 | File | What |
 |---|---|
-| `sdcard/AUTOEXEC.BAT` | the script the board runs when the card goes in: starts the container |
-| `sdcard/HELLO/config.json` | the container's configuration: the program to run, its user, mounts |
-| `sdcard/HELLO/www/server.py` | the example's web server: the page, the LED, numpy, the register |
-| `sdcard/HELLO/www/index.html` | its page |
-| `lib/zesdr/` | the radio's library, in every container ([below](#the-radio-from-python)) |
+| [`sdcard/AUTOEXEC.BAT`](sdcard/AUTOEXEC.BAT) | the script the board runs when the card goes in: starts the container |
+| [`sdcard/HELLO/config.json`](sdcard/HELLO/config.json) | the container's configuration: the program to run, its user, mounts |
+| [`sdcard/HELLO/www/server.py`](sdcard/HELLO/www/server.py) | the example's web server: the page, the LED, numpy, the register |
+| [`sdcard/HELLO/www/index.html`](sdcard/HELLO/www/index.html) | its page |
+| [`lib/zesdr/`](lib/zesdr) | the radio's library, in every container ([below](#the-radio-from-python)) |
 
 The application stays on the card, beside the container's root (`HELLO/rootfs.sqfs`, which the
-build makes): change `server.py` or the page as you like. On the board the container sees its
+build makes): change [`server.py`](sdcard/HELLO/www/server.py) or the page as you like. On the board the container sees its
 directory at the same path as the board does, `/media/sd/HELLO`, and has `/media/temp` (up to
 64 MiB) to write to.
 
-For a container of another name, rename `sdcard/HELLO` and its paths in `AUTOEXEC.BAT` and in
-`config.json` (`/media/sd/HELLO/...`).
+For a container of another name, rename [`sdcard/HELLO`](sdcard/HELLO) and its paths in [`AUTOEXEC.BAT`](sdcard/AUTOEXEC.BAT) and in
+[`config.json`](sdcard/HELLO/config.json) (`/media/sd/HELLO/...`).
 
 ### 3. Add Python packages
 
 The container's root is Alpine Linux with Python and numpy, every package pinned by its SHA-256
-in `packages.yaml`. To add one from Alpine's repository (`py3-...`):
+in [`packages.yaml`](packages.yaml). To add one from Alpine's repository (`py3-...`):
 
 ```sh
 tools/pin.py py3-scipy
 ```
 
 It finds the package and everything it needs, downloads them, records their hashes in
-`packages.yaml` and prints what it added. `tools/pin.py --help` lists the rest (removing a
+[`packages.yaml`](packages.yaml) and prints what it added. `tools/pin.py --help` lists the rest (removing a
 package, another Alpine release, pinning again after Alpine has moved a package on).
 
 A package another one names but your application never uses can be left out, with everything
 only it needs: `tools/pin.py --leave-out py3-qt5` (Jupyter's `nbconvert` names Qt, for an
 export through it, and with it X11 and Mesa). This template leaves out `py3-numpy-tests`, numpy's
 own test suite, which apk would add beside numpy.
+
+A package Alpine does not have comes from PyPI:
+
+```sh
+tools/pin.py --pypi narwhals                 # the newest version
+tools/pin.py --pypi msgspec==0.22.0          # a version of your choice
+```
+
+It pins the package's pure wheel, or its source when it has compiled parts (the build then
+compiles it for the board), and names whatever the package needs that neither Alpine's packages
+nor PyPI pins cover yet: pin those too (`py3-...` or `--pypi`). A package from source needs the
+board's compiler for the build: `tools/pin.py --build build-base --build python3-dev
+--build py3-pip --build py3-setuptools --build py3-wheel`. These go into the builder alone,
+never into the card.
+
+The build checks the finished root by importing modules with the board's Python;
+`tools/pin.py --check NAME` adds one (this template checks `numpy` and `zesdr`).
 
 ### 4. Build the card
 
@@ -81,7 +98,7 @@ unzip zesdr-sdcard.zip -d /media/$USER/<card>/
 sync
 ```
 
-The card's root then holds `AUTOEXEC.BAT` and `HELLO/`.
+The card's root then holds [`AUTOEXEC.BAT`](sdcard/AUTOEXEC.BAT) and [`HELLO/`](sdcard/HELLO).
 
 ### 6. Run it on the board
 
@@ -102,7 +119,7 @@ Open the address it names in a browser. A card that is in at boot runs as the bo
 
 ### 7. Change the application without building again
 
-Only `packages.yaml` changes the container's root; `server.py` and the page are files on the
+Only [`packages.yaml`](packages.yaml) changes the container's root; [`server.py`](sdcard/HELLO/www/server.py) and the page are files on the
 card. Edit them on the card (on your computer, or on the board over SSH), then start the
 container again:
 
@@ -118,7 +135,7 @@ sudo zesdr-launch start /media/sd/HELLO
 ## The radio from Python
 
 Every container built from this template has `zesdr`, a Python library for the board's radio
-(`lib/zesdr`, installed into the container's Python by the build):
+([`lib/zesdr`](lib/zesdr), installed into the container's Python by the build):
 
 ```python
 from zesdr import IQ, Radio, SpectrumEngine
@@ -146,9 +163,19 @@ Jupyter notebooks.
 
 ## Good to know
 
-- **Trust.** A card is trusted like the board's console: `AUTOEXEC.BAT` runs as the board's user
+- **Built for ARMv7.** The packages are Alpine's `armv7` port, not `armhf`, which is built for
+  the first Raspberry Pi's ARMv6 and its VFPv2 and leaves the board's Cortex-A9 half used.
+  Measured on the board: OpenBLAS runs its `ARMV7` core instead of `ARMV6`, single-precision
+  matrix products 24 % faster (1732 against 1396 MFLOP/s for 256×256); everything is Thumb-2.
+  Alpine's numpy uses no NEON on 32-bit ARM in either port. What the build compiles itself gets
+  `-mcpu=cortex-a9 -mfpu=neon`.
+- **Stripped.** The build removes from the root what nothing on the board runs (tests,
+  documentation, headers, sources, type stubs, caches: [tools/strip.py](tools/strip.py) lists
+  every rule) and the libraries' symbols, with the board's own `strip`; the hello world's root
+  goes from 65 to 60 MiB, its squashfs is 33 MiB.
+- **Trust.** A card is trusted like the board's console: [`AUTOEXEC.BAT`](sdcard/AUTOEXEC.BAT) runs as the board's user
   `zesdr`, who may use `sudo`. Put in only cards you made.
-- **The register's offset** (`registers.json`) does not depend on the gateware's build: ZeSDR
+- **The register's offset** ([`registers.json`](sdcard/HELLO/www/registers.json)) does not depend on the gateware's build: ZeSDR
   keeps every register's offset for good.
 - **The page's style** comes from Tailwind CSS's CDN: the browser needs the internet for it.
 - **Tests.** `python3 -m unittest discover -s tests` (the library's need numpy); with a board,
@@ -158,10 +185,10 @@ Jupyter notebooks.
 
 | What you see | Why, and what to do |
 |---|---|
-| No `autoexec:` lines on the console | The card has no FAT partition, or `AUTOEXEC.BAT` is not in its root (unzip the zip's contents, not its folder), or the board has `/persistent/etc/autoexec-off`. |
+| No `autoexec:` lines on the console | The card has no FAT partition, or [`AUTOEXEC.BAT`](sdcard/AUTOEXEC.BAT) is not in its root (unzip the zip's contents, not its folder), or the board has `/persistent/etc/autoexec-off`. |
 | `AUTOEXEC.BAT has no #! line` | It must start with `#!/bin/sh`. |
 | `crun did not start hello` | The container's configuration is wrong; the console shows crun's message, prefixed `hello:`. |
-| A build stops at a download | Alpine keeps only each package's newest build: run `tools/pin.py` to pin the current ones, and commit `packages.yaml`. |
+| A build stops at a download | Alpine keeps only each package's newest build: run [`tools/pin.py`](tools/pin.py) to pin the current ones, and commit [`packages.yaml`](packages.yaml). |
 
 ## Licence
 

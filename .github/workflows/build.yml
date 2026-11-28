@@ -22,7 +22,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # The build is tools/build.py's, the same as on one's own Ubuntu computer;
-# this file only installs what build.py asks for (squashfs-tools), and numpy
+# this file only installs what build.py asks for (squashfs-tools, qemu), and numpy
 # for the tests (the server's, the radio library's). GitHub's own actions are pinned by commit.
 
 name: build
@@ -44,7 +44,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Install what build.py needs
-        run: sudo apt-get update && sudo apt-get install -y squashfs-tools python3-numpy
+        run: sudo apt-get update && sudo apt-get install -y squashfs-tools qemu-user qemu-user-binfmt python3-numpy
 
       - name: Build the card
         run: python3 tools/build.py

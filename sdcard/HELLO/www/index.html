@@ -1,0 +1,155 @@
+<!doctype html>
+<!--
+  index.html: the hello-world container's page: the board's LED, numpy and a
+  gateware register, eight ZeSDR and LiteX SDR logos bouncing off each other
+
+  Copyright (c) 2026 Milosch Meriac <meriac@bitqan.ae>
+     developed at Bitqan Systems Design (bitqan.ae)
+          From Idea to Manufacturable Product
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  SPDX-License-Identifier: Apache-2.0
+
+  Served by server.py; Tailwind CSS 3.4.17 comes from its CDN, so the browser
+  needs the internet for the styling. The state arrives over the WebSocket /ws;
+  the button sends "toggle".
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ZeSDR Python Container: Hello World</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <style>
+    .flyer { position: fixed; top: 0; left: 0; will-change: transform; pointer-events: none; }
+  </style>
+</head>
+<body class="min-h-screen overflow-hidden bg-gradient-to-br from-slate-950 via-indigo-950 to-fuchsia-950 text-slate-100 font-sans">
+
+  <main class="relative z-10 flex min-h-screen items-center justify-center p-6">
+    <div class="w-full max-w-xl rounded-3xl border border-white/10 bg-white/5 p-8 shadow-2xl backdrop-blur-xl">
+      <h1 class="bg-gradient-to-r from-orange-400 via-pink-500 to-sky-400 bg-clip-text text-5xl font-black leading-tight tracking-tight text-transparent">
+        ZeSDR Python Container: Hello World
+      </h1>
+      <p class="mt-2 text-slate-300">from a container on the microSD card of
+        <span id="host" class="font-semibold text-white">the board</span></p>
+
+      <button id="led" disabled
+        class="mt-8 flex w-full items-center justify-center gap-4 rounded-2xl bg-slate-800 px-6 py-5 text-xl font-bold transition hover:bg-slate-700 active:scale-95 disabled:opacity-50">
+        <span id="lamp" class="h-6 w-6 rounded-full bg-red-950 ring-2 ring-red-900 transition"></span>
+        <span id="label">connecting...</span>
+      </button>
+
+      <dl class="mt-8 grid grid-cols-2 gap-4 text-sm">
+        <div class="rounded-2xl bg-black/30 p-4">
+          <dt class="text-slate-400">numpy</dt>
+          <dd id="numpy" class="mt-1 text-lg font-semibold">-</dd>
+        </div>
+        <div class="rounded-2xl bg-black/30 p-4">
+          <dt class="text-slate-400">AD9361 data clock (gateware register)</dt>
+          <dd id="clock" class="mt-1 text-lg font-semibold">-</dd>
+        </div>
+      </dl>
+      <p id="status" class="mt-6 text-xs text-slate-500">connecting to the board...</p>
+    </div>
+  </main>
+
+  <script>
+    // The state from the board, over the WebSocket on the page's own port.
+    const $ = id => document.getElementById(id);
+    let socket;
+    function connect() {
+      socket = new WebSocket(`ws://${location.host}/ws`);
+      socket.onmessage = event => {
+        const s = JSON.parse(event.data);
+        $("host").textContent = `${s.host}.local`;
+        $("led").disabled = s.led === null;
+        $("label").textContent = s.led === null ? "no LED" : s.led ? "LED on: switch it off" : "LED off: switch it on";
+        $("lamp").className = "h-6 w-6 rounded-full transition " +
+          (s.led ? "bg-red-500 ring-2 ring-red-300 shadow-[0_0_24px_6px_rgba(239,68,68,0.8)]"
+                 : "bg-red-950 ring-2 ring-red-900");
+        $("numpy").textContent = `${s.numpy}: found the 1 kHz tone at ${s.tone_hz.toFixed(1)} Hz`;
+        $("clock").textContent = s.data_clk_hz === null ? "no register"
+          : s.data_clk_hz === 0 ? "0 Hz: the AD9361 is in reset"
+          : `${(s.data_clk_hz / 1e6).toFixed(3)} MHz`;
+        $("status").textContent = `connected, updated ${new Date().toLocaleTimeString()}`;
+      };
+      socket.onclose = () => {
+        $("led").disabled = true;
+        $("status").textContent = "disconnected: trying again...";
+        setTimeout(connect, 2000);
+      };
+    }
+    $("led").onclick = () => socket.readyState === WebSocket.OPEN && socket.send("toggle");
+    connect();
+
+    // Eight logos, ZeSDR's and LiteX SDR's in turn, start at random places
+    // apart from each other, in random directions at different speeds, and
+    // bounce off the window's edges and off each other: elastic collisions
+    // of boxes, each logo's mass its area, along the axis they overlap least.
+    const LOGOS = [{ src: "zesdr-logo.png", alt: "ZeSDR", aspect: 1624 / 614 },
+                   { src: "litex-sdr-logo.png", alt: "LiteX SDR", aspect: 1742 / 516 }];
+    const COUNT = 8, HEIGHT = 48, GAP = 8;
+    const flyers = [];
+    for (let i = 0; i < COUNT; i++) {
+      const logo = LOGOS[i % 2];
+      const f = { h: HEIGHT, w: Math.round(HEIGHT * logo.aspect) };
+      for (let tries = 0; tries < 1000; tries++) {
+        f.x = Math.random() * Math.max(1, innerWidth - f.w);
+        f.y = Math.random() * Math.max(1, innerHeight - f.h);
+        if (!flyers.some(g => f.x < g.x + g.w + GAP && g.x < f.x + f.w + GAP &&
+                              f.y < g.y + g.h + GAP && g.y < f.y + f.h + GAP)) break;
+      }
+      const angle = Math.random() * 2 * Math.PI, speed = 0.6 + Math.random() * 2.4;
+      f.vx = speed * Math.cos(angle);
+      f.vy = speed * Math.sin(angle);
+      f.m = f.w * f.h;
+      f.el = Object.assign(document.createElement("img"), { src: logo.src, alt: logo.alt,
+        className: "flyer opacity-80 drop-shadow-xl" });
+      f.el.style.width = `${f.w}px`;
+      f.el.style.height = `${f.h}px`;
+      document.body.prepend(f.el);
+      flyers.push(f);
+    }
+    function collide(a, b, axis, size) {         // Along one axis: separate, exchange momentum.
+      const v = "v" + axis, overlap = Math.min(a[axis] + a[size], b[axis] + b[size]) - Math.max(a[axis], b[axis]);
+      const sign = a[axis] < b[axis] ? -1 : 1;
+      a[axis] += sign * overlap / 2;
+      b[axis] -= sign * overlap / 2;
+      if ((a[v] - b[v]) * sign < 0) {             // Moving towards each other.
+        const va = a[v], vb = b[v], m = a.m + b.m;
+        a[v] = ((a.m - b.m) * va + 2 * b.m * vb) / m;
+        b[v] = ((b.m - a.m) * vb + 2 * a.m * va) / m;
+      }
+    }
+    function fly() {
+      for (const f of flyers) {
+        f.x += f.vx; f.y += f.vy;
+        if (f.x < 0 || f.x + f.w > innerWidth) { f.vx = -f.vx; f.x = Math.max(0, Math.min(f.x, innerWidth - f.w)); }
+        if (f.y < 0 || f.y + f.h > innerHeight) { f.vy = -f.vy; f.y = Math.max(0, Math.min(f.y, innerHeight - f.h)); }
+      }
+      for (let i = 0; i < flyers.length; i++)
+        for (let j = i + 1; j < flyers.length; j++) {
+          const a = flyers[i], b = flyers[j];
+          const ox = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+          const oy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+          if (ox > 0 && oy > 0) ox < oy ? collide(a, b, "x", "w") : collide(a, b, "y", "h");
+        }
+      for (const f of flyers) f.el.style.transform = `translate(${f.x}px, ${f.y}px)`;
+      requestAnimationFrame(fly);
+    }
+    requestAnimationFrame(fly);
+  </script>
+</body>
+</html>

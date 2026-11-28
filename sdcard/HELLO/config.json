@@ -1,0 +1,27 @@
+{
+  "ociVersion": "1.0.0",
+  "process": {
+    "terminal": false,
+    "user": {"uid": 1000, "gid": 1000},
+    "args": ["/usr/bin/python3", "-u", "/media/sd/HELLO/www/server.py"],
+    "env": ["PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/media/temp", "TMPDIR=/media/temp",
+            "PYTHONDONTWRITEBYTECODE=1"],
+    "cwd": "/media/sd/HELLO/www",
+    "capabilities": {
+      "bounding": ["CAP_NET_BIND_SERVICE"],
+      "effective": ["CAP_NET_BIND_SERVICE"],
+      "permitted": ["CAP_NET_BIND_SERVICE"],
+      "ambient": ["CAP_NET_BIND_SERVICE"]
+    },
+    "noNewPrivileges": true
+  },
+  "root": {"path": "rootfs", "readonly": true},
+  "mounts": [
+    {"destination": "/proc", "type": "proc", "source": "proc"},
+    {"destination": "/dev", "type": "tmpfs", "source": "tmpfs",
+     "options": ["nosuid", "strictatime", "mode=755", "size=64k"]},
+    {"destination": "/led", "type": "bind", "source": "/sys/class/leds/red:status",
+     "options": ["bind", "rw", "nosuid", "nodev", "noexec"]}
+  ],
+  "linux": {"namespaces": [{"type": "mount"}, {"type": "pid"}]}
+}

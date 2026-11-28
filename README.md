@@ -1,0 +1,135 @@
+# zesdr-python
+
+[![build](https://github.com/bitqan-ae/zesdr-python/actions/workflows/build.yml/badge.svg)](https://github.com/bitqan-ae/zesdr-python/actions/workflows/build.yml)
+
+A template for Python applications on a [ZeSDR](https://github.com/bitqan-ae/ZeSDR) board (the
+MicroPhase AntSDR E200 running ZeSDR's firmware): your program runs in a container from the
+board's microSD card, with Python, numpy, the network and the gateware's registers at hand. No
+embedded toolchain, no firmware build: you edit Python, GitHub builds the card, you unzip it onto
+a microSD card. The example is a web page on port 80 that switches the board's LED, runs numpy
+and reads a gateware register live:
+
+![The example's web page: "ZeSDR Python Container: Hello World", the LED button, numpy finding a test tone, the AD9361's data clock read from the gateware, ZeSDR and LiteX SDR logos bouncing behind](docs/images/screenshot.png)
+
+What the board does with a card, and what a container gets there, is ZeSDR's
+[software from the microSD card](https://github.com/bitqan-ae/ZeSDR/blob/main/docs/user/containers.md).
+
+## Step by step
+
+### 1. Make your own repository
+
+On this repository's GitHub page, press **Use this template**, then **Create a new repository**,
+give it a name, and clone it:
+
+```sh
+git clone git@github.com:<you>/<your-repository>.git
+cd <your-repository>
+```
+
+### 2. Change the application
+
+Everything that goes onto the card is in `sdcard/`:
+
+| File | What |
+|---|---|
+| `sdcard/AUTOEXEC.BAT` | the script the board runs when the card goes in: starts the container |
+| `sdcard/HELLO/config.json` | the container's configuration: the program to run, its user, mounts |
+| `sdcard/HELLO/www/server.py` | the example's web server: the page, the LED, numpy, the register |
+| `sdcard/HELLO/www/index.html` | its page |
+
+The application stays on the card, beside the container's root (`HELLO/rootfs.sqfs`, which the
+build makes): change `server.py` or the page as you like. On the board the container sees its
+directory at the same path as the board does, `/media/sd/HELLO`, and has `/media/temp` (up to
+64 MiB) to write to.
+
+For a container of another name, rename `sdcard/HELLO` and its paths in `AUTOEXEC.BAT` and in
+`config.json` (`/media/sd/HELLO/...`).
+
+### 3. Add Python packages
+
+The container's root is Alpine Linux with Python and numpy, every package pinned by its SHA-256
+in `packages.yaml`. To add one from Alpine's repository (`py3-...`):
+
+```sh
+tools/pin.py py3-scipy
+```
+
+It finds the package and everything it needs, downloads them, records their hashes in
+`packages.yaml` and prints what it added. `tools/pin.py --help` lists the rest (removing a
+package, another Alpine release, pinning again after Alpine has moved a package on).
+
+### 4. Build the card
+
+Two ways, the same result, `zesdr-sdcard.zip`:
+
+- [With GitHub](docs/build-on-github.md): push, and GitHub Actions builds it; nothing to install.
+- [On your own Ubuntu computer](docs/build-on-ubuntu.md): `python3 tools/build.py`.
+
+### 5. Put it onto a microSD card
+
+Take a microSD card formatted FAT32 (as cards come), unzip `zesdr-sdcard.zip` onto its root, and
+eject it:
+
+```sh
+unzip zesdr-sdcard.zip -d /media/$USER/<card>/
+sync
+```
+
+The card's root then holds `AUTOEXEC.BAT` and `HELLO/`.
+
+### 6. Run it on the board
+
+Put the card into the slot of the running board. Within about two seconds its serial console
+shows:
+
+```
+sd: mmcblk0p1 at /media/sd
+autoexec: running /media/sd/AUTOEXEC.BAT
+autoexec: Hello world from the SD card at /media/sd
+autoexec: zesdr-launch: hello runs, from /media/sd/HELLO
+autoexec: zesdr-launch: zesdr-XXXX.local at <IP address>: http://zesdr-XXXX.local/ and http://<IP address>/
+autoexec: AUTOEXEC.BAT ended, exit status 0
+hello: serving http://zesdr-XXXX.local/ on port 80, numpy 2.4.6
+```
+
+Open the address it names in a browser. A card that is in at boot runs as the boot ends.
+
+### 7. Change the application without building again
+
+Only `packages.yaml` changes the container's root; `server.py` and the page are files on the
+card. Edit them on the card (on your computer, or on the board over SSH), then start the
+container again:
+
+```sh
+ssh zesdr@zesdr-XXXX.local
+sudo mount -o remount,rw /media/sd                 # the card is read-only by default
+vi /media/sd/HELLO/www/server.py
+sudo mount -o remount,ro /media/sd
+sudo zesdr-launch stop hello
+sudo zesdr-launch start /media/sd/HELLO
+```
+
+## Good to know
+
+- **Trust.** A card is trusted like the board's console: `AUTOEXEC.BAT` runs as the board's user
+  `zesdr`, who may use `sudo`. Put in only cards you made.
+- **The register's offset** (`registers.json`) does not depend on the gateware's build: ZeSDR
+  keeps every register's offset for good.
+- **The page's style** comes from Tailwind CSS's CDN: the browser needs the internet for it.
+- **Tests.** `python3 -m unittest discover -s tests`; with a board,
+  `ZESDR_BOARD=zesdr-XXXX.local python3 -m unittest tests.test_board` checks the running card.
+
+## Troubleshooting
+
+| What you see | Why, and what to do |
+|---|---|
+| No `autoexec:` lines on the console | The card has no FAT partition, or `AUTOEXEC.BAT` is not in its root (unzip the zip's contents, not its folder), or the board has `/persistent/etc/autoexec-off`. |
+| `AUTOEXEC.BAT has no #! line` | It must start with `#!/bin/sh`. |
+| `crun did not start hello` | The container's configuration is wrong; the console shows crun's message, prefixed `hello:`. |
+| A build stops at a download | Alpine keeps only each package's newest build: run `tools/pin.py` to pin the current ones, and commit `packages.yaml`. |
+
+## Licence
+
+Apache-2.0 ([LICENSE](LICENSE)). The card built from this template carries Alpine Linux's
+packages under their own licences, among them GPL software (BusyBox, readline): whoever gives a
+card to others offers its corresponding source. Developed with the help of Anthropic's Claude Code.

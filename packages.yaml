@@ -1,0 +1,128 @@
+# packages.yaml: the container's root file system, Alpine Linux's packages
+# pinned by their SHA-256. Written by tools/pin.py (do not edit by hand: run
+# tools/pin.py PACKAGE to add one, tools/pin.py to pin them again when
+# Alpine has moved one on); read by tools/build.py.
+
+release: v3.24
+arch: armhf
+want: [python3, py3-numpy, pyc]
+minirootfs:
+  file: alpine-minirootfs-3.24.4-armhf.tar.gz
+  url: https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/armhf/alpine-minirootfs-3.24.4-armhf.tar.gz
+  sha256: 5d3c3debe55cbfca4f5b4252b0a3a7f75434bb6b6e3e1859fe917e02a4a326ed
+packages:
+  - name: gdbm
+    version: 1.26-r0
+    file: gdbm-1.26-r0.apk
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/gdbm-1.26-r0.apk
+    sha256: be33fac4b7b93b3aa50c8d98b5a9b7b1fd3b7c928e6f773218bc9f5baa06ef66
+  - name: libbz2
+    version: 1.0.8-r6
+    file: libbz2-1.0.8-r6.apk
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/libbz2-1.0.8-r6.apk
+    sha256: 2a27dba9b9bd3dc25b3e25ef7a4ea8be5a6dc5b25c67c857be0c82576798df92
+  - name: libexpat
+    version: 2.11.0-r0
+    file: libexpat-2.11.0-r0.apk
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/libexpat-2.11.0-r0.apk
+    sha256: 774d60fa3bb95cf64ca37d8d725942eced3dbed62d13b177d749bb8aebf8e252
+  - name: libffi
+    version: 3.8.2-r0
+    file: libffi-3.8.2-r0.apk
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/libffi-3.8.2-r0.apk
+    sha256: 399c43de2f8fa705d7f8ebfa543d5e5f7a998376a23a3cb8530ccc0fd93d1142
+  - name: libgcc
+    version: 15.2.0-r5
+    file: libgcc-15.2.0-r5.apk
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/libgcc-15.2.0-r5.apk
+    sha256: bec8d209054b2431407d0893c7af4f2bea89af4045a7d55cd394c3e36d021df8
+  - name: libgfortran
+    version: 15.2.0-r5
+    file: libgfortran-15.2.0-r5.apk
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/libgfortran-15.2.0-r5.apk
+    sha256: 667258a28f2b51232f00550a4c25316674c62cb6d9adbbc73f89170664a8e5f3
+  - name: libncursesw
+    version: 6.6_p20260516-r0
+    file: libncursesw-6.6_p20260516-r0.apk
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/libncursesw-6.6_p20260516-r0.apk
+    sha256: 594d7340ce5381a9a7770cd056eec66eecebaa4f8a1bad90323344d1153d7b61
+  - name: libpanelw
+    version: 6.6_p20260516-r0
+    file: libpanelw-6.6_p20260516-r0.apk
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/libpanelw-6.6_p20260516-r0.apk
+    sha256: 8b455407ff3c8c27b7406678cf92e36e21f3645b0b675d41b55a28e0ab06e313
+  - name: libstdc++
+    version: 15.2.0-r5
+    file: libstdc++-15.2.0-r5.apk
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/libstdc%2B%2B-15.2.0-r5.apk
+    sha256: cb6bd9b4399e0b84de874a1f83056f1ceee940eceb1dc1a0c4bfdca200d837af
+  - name: mpdecimal
+    version: 4.0.1-r0
+    file: mpdecimal-4.0.1-r0.apk
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/mpdecimal-4.0.1-r0.apk
+    sha256: 4c422b5fc46327cba68fb5447bb0f521da60431441155cb2aafdbd22771a1a7b
+  - name: ncurses-terminfo-base
+    version: 6.6_p20260516-r0
+    file: ncurses-terminfo-base-6.6_p20260516-r0.apk
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/ncurses-terminfo-base-6.6_p20260516-r0.apk
+    sha256: bc826ef26270a750079ab83db46ab5e05b41d89012187422fee24598a0977ae0
+  - name: openblas
+    version: 0.3.30-r2
+    file: openblas-0.3.30-r2.apk
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armhf/openblas-0.3.30-r2.apk
+    sha256: 0c81f9af11f63720c2c9ba6a7a4e93495f41f7baeb949d424ebc45ab5be9b298
+  - name: py3-numpy
+    version: 2.4.6-r0
+    file: py3-numpy-2.4.6-r0.apk
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armhf/py3-numpy-2.4.6-r0.apk
+    sha256: cd45f58d28c03dea8fe966a62123ddddedfb49eb9bae38a92fa3b8284d50e1f6
+  - name: py3-numpy-pyc
+    version: 2.4.6-r0
+    file: py3-numpy-pyc-2.4.6-r0.apk
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armhf/py3-numpy-pyc-2.4.6-r0.apk
+    sha256: 9070ee83738810d73f9432b1240d8f6371b2cfcc9938753ce5d94be081474ca4
+  - name: py3-numpy-tests
+    version: 2.4.6-r0
+    file: py3-numpy-tests-2.4.6-r0.apk
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armhf/py3-numpy-tests-2.4.6-r0.apk
+    sha256: ac13925c9371b4d9e49160f1b69a6871f26584ff659fbbf01cd561f7f57db9b0
+  - name: pyc
+    version: 3.14.10-r2
+    file: pyc-3.14.10-r2.apk
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/pyc-3.14.10-r2.apk
+    sha256: 7246e2a032325e74596ceaad3aba4a55c0c1f1585bdaf52a322c4b96d806f2d2
+  - name: python3
+    version: 3.14.10-r2
+    file: python3-3.14.10-r2.apk
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/python3-3.14.10-r2.apk
+    sha256: 36ba300edb68e6d5f31c2fe571d3569460b70d96ea30bfa05a7dfebbfb9bb157
+  - name: python3-ndbm
+    version: 3.14.10-r3
+    file: python3-ndbm-3.14.10-r3.apk
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/python3-ndbm-3.14.10-r3.apk
+    sha256: 3a2e1e391c0fc80188fa96cb35a8f613a7b5a2348e4ed00642d7d499bc58c266
+  - name: python3-pyc
+    version: 3.14.10-r2
+    file: python3-pyc-3.14.10-r2.apk
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/python3-pyc-3.14.10-r2.apk
+    sha256: 349d9261240d66ae7dce5694d7315b879f11572322f707e9ccb5259d5da4116b
+  - name: python3-pycache-pyc0
+    version: 3.14.10-r2
+    file: python3-pycache-pyc0-3.14.10-r2.apk
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/python3-pycache-pyc0-3.14.10-r2.apk
+    sha256: 5b82551b105e247d17c07105c842bc7c3f4990a8ac1ca5154268c3bb9a250475
+  - name: readline
+    version: 8.3.3-r1
+    file: readline-8.3.3-r1.apk
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/readline-8.3.3-r1.apk
+    sha256: 76d97563e075134b56015602a72c36c380be276e062dde7b99683c6a94007d9a
+  - name: sqlite-libs
+    version: 3.53.4-r0
+    file: sqlite-libs-3.53.4-r0.apk
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/sqlite-libs-3.53.4-r0.apk
+    sha256: 527b1eb528768b025252d35b9bbd9f28abb4c4594b5ea800f3e63efa6e0826dc
+  - name: xz-libs
+    version: 5.8.4-r0
+    file: xz-libs-5.8.4-r0.apk
+    url: https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armhf/xz-libs-5.8.4-r0.apk
+    sha256: 5a2e33f7482eb326c87791afeb7fd0a32ee2d7e1a3175c7e0d49da06feac0a48

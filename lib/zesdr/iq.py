@@ -32,7 +32,8 @@
 # bits exactly), full scale 1.0 (2047), a set of two channels a row of two.
 #
 # The stream's one sample counter serves both directions: a packet sent
-# for counter N plays at instant N (0: at once), and in full duplex
+# for counter N plays at instant N (0: at once), samples of any length go
+# out as packets back to back (IQ.transmit), and in full duplex
 # (`stream duplex on`) the radio returns, for every packet it plays, the
 # samples received at the same instants: receive and transmit are coherent.
 
@@ -49,6 +50,7 @@ HEADER = struct.Struct(">HHHHQ")           # type, free_kb, sets, channels, coun
 TYPE_SAMPLES = 1
 FREE_MORE = 0xFFFF                         # "Keep sending": no flow control from here.
 RECEIVE_BUFFER = 8 * 2**20
+RING_SIZE = 64 * 2**20                     # The gateware's transmit ring (IQ-RING-001).
 
 
 def channel_count(mask):
@@ -151,15 +153,26 @@ class IQ:
             self.sock.setblocking(True)
 
     def transmit(self, samples, at=0, mask=1):
-        """Sends samples to play from counter `at` on, in as many packets as
-        they need, each for the counter of its first set. At 0 (at once) one
-        packet only: packets at once would not follow on from each other."""
+        """Sends samples of any length to play from counter `at` on, or at
+        once (0). They are packed in one go, split into as many packets as
+        they need (each for the counter of its first set, or 0), and the
+        packets then sent in one tight loop, so they play back to back: the
+        gateware follows a packet waiting at once on without a pause.
+
+        At once holds while the loop sends faster than the samples play,
+        about 31 µs a packet on the board: at 4 MSPS a packet of one channel
+        plays 121 µs, at 61.44 MSPS 8 µs, where only a counter (a few ms
+        ahead) keeps them together. Refused: more than the ring holds."""
         x = np.asarray(samples, dtype=np.complex64).reshape(-1, channel_count(mask))
-        step = max_sets(mask)
-        if at == 0 and len(x) > step:
-            raise ValueError(f"at once, one packet of at most {step} sets: give a counter")
-        for first in range(0, len(x), step):
-            self.sock.send(packet(x[first:first + step], at + first if at else 0, mask))
+        step, size = max_sets(mask), 3 * channel_count(mask)
+        data = pack(x, mask)
+        if len(data) + HEADER.size * -(-len(x) // step) > RING_SIZE:
+            raise ValueError(f"{len(x)} sets: more than the transmit ring's {RING_SIZE >> 20} MiB")
+        datagrams = [HEADER.pack(TYPE_SAMPLES, FREE_MORE, min(step, len(x) - first), mask,
+                                 at + first if at else 0) + data[first * size:(first + step) * size]
+                     for first in range(0, len(x), step)]
+        for d in datagrams:
+            self.sock.send(d)
 
     def receive(self, sets, timeout=1.0):
         """The next `sets` sets that arrive, packet after packet, and the

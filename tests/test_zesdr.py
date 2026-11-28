@@ -30,10 +30,10 @@
 # packet in full duplex answered by a fake SDR that returns it delayed,
 # two sent before their replies are read (the next out while the last is
 # worked on),
-# receive across packets skipping the header-only ones, transmit split
-# into packets at following counters and refused at once for more than
-# one, timeouts. SpectrumEngine: a datagram's bins in dBFS (a full-scale tone
-# at 0 dBFS, 8-bit and linear values), a frame put together from its blocks,
+# receive across packets skipping the header-only ones, transmit of any
+# length split into packets at following counters, or all at once (0),
+# packed in one go, more than the ring refused, timeouts. SpectrumEngine: a datagram's bins in dBFS (a full-scale tone at
+# 0 dBFS, 8-bit and linear values), a frame put together from its blocks,
 # the slots joined at the nearest LO.
 
 import json
@@ -381,8 +381,33 @@ class TestIQ(unittest.TestCase):
         self.sdr.thread.join(0.5)
         heads = [iqmod.HEADER.unpack_from(p) for p in self.sdr.got]
         self.assertEqual([(h[2], h[4]) for h in heads], [(485, 5000), (485, 5485), (30, 5970)])
+
+    def test_transmit_at_once(self):
+        # Any length at once: every packet for counter 0, the samples in
+        # order across them.
+        x = (np.arange(1000) % 2000 / 2047).astype(np.complex64)
+        self.iq.transmit(x)
+        self.iq.close()
+        self.sdr.thread.join(0.5)
+        heads = [iqmod.HEADER.unpack_from(p) for p in self.sdr.got]
+        self.assertEqual([(h[2], h[4]) for h in heads], [(485, 0), (485, 0), (30, 0)])
+        y = np.concatenate([iqmod.unpack(p[16:]) for p in self.sdr.got])
+        self.assertTrue(np.allclose(y, x, atol=0.6 / 2047))
+
+    def test_transmit_packs_once(self):
+        # A long burst is packed in one go, before the first packet leaves;
+        # for a counter, so that the fake SDR (which packs its replies to
+        # packets at once) packs nothing meanwhile.
+        calls = []
+        real = iqmod.pack
+        iqmod.pack = lambda *a: calls.append(1) or real(*a)
+        self.addCleanup(setattr, iqmod, "pack", real)
+        self.iq.transmit(np.zeros(10000), at=5000)
+        self.assertEqual(len(calls), 1)
+
+    def test_transmit_beyond_the_ring(self):
         with self.assertRaises(ValueError):
-            zesdr.IQ.transmit(self.iq, np.zeros(486))
+            self.iq.transmit(np.zeros(iqmod.RING_SIZE // 3))
 
 
 def datagram(slot, counter, index, count, start, size, values, width=16, scale=0, shift=0, n=13):

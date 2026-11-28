@@ -153,7 +153,7 @@ with Radio() as radio:                  # Connect to the board's radio service (
 | Class | What |
 |---|---|
 | `Radio` | the session with the board's `zesdr` listen server on `127.0.0.1:9361`: one continuous session, kept across disconnects; a new `Radio()` takes over and `reconnect()` resumes it, so a crashed program finds the radio as it was; `quit()` stops the server and holds the chip in reset. `rx` and `tx` have `lo`, `rate`, `bandwidth` and `gain`; `init`, `enable`, `stream`, `slot`, `tone`; `command(line)` sends any [zesdr command](https://github.com/bitqan-ae/ZeSDR/blob/main/docs/user/zesdr.md) and returns its reply as a dict; a failure raises `ZesdrError` |
-| `IQ` | the IQ stream on slot 1, bound to the container's own UDP socket on the board's link: `receive(sets)`, `transmit(samples, at=counter)`, `duplex(samples)` (a packet sent and the samples received at the same instants), `send` and `reply` (the same in two halves, so the next packet goes out while the last reply is worked on) |
+| `IQ` | the IQ stream on slot 1, bound to the container's own UDP socket on the board's link: `receive(sets)`, `transmit(samples, at=counter)` (any length, at once by default: split into packets that play back to back), `duplex(samples)` (a packet sent and the samples received at the same instants), `send` and `reply` (the same in two halves, so the next packet goes out while the last reply is worked on) |
 | `SpectrumEngine` | the gateware's spectrum engine on slot 3: `start(los)`, `scan()` (each LO's spectrum), `spectrum()` (joined), in dBFS |
 
 How the container reaches the radio is ZeSDR's

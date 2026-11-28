@@ -58,34 +58,61 @@ except ImportError:
 
 
 class FakeService:
-    """A zesdr service on 127.0.0.1: answers each line from `answers`
-    (a function of the line: a list of reply dicts), logs the lines."""
+    """A zesdr listen server on 127.0.0.1: a prompt "> " on connect and after
+    each line's replies, each line answered from `answers` (a function of the
+    line: a list of reply dicts), the lines logged. `first`: a power-up
+    failure, one line then a close, no prompt. `loop`: keep accepting after a
+    connection ends (a reconnect to the continuous session), until quit/exit
+    or close()."""
 
-    def __init__(self, answers, first=None):
-        self.answers, self.first, self.lines = answers, first, []
+    def __init__(self, answers, first=None, loop=False):
+        self.answers, self.first, self.loop = answers, first, loop
+        self.lines, self.connections = [], 0
         self.server = socket.create_server(("127.0.0.1", 0))
         self.port = self.server.getsockname()[1]
         self.thread = threading.Thread(target=self.serve, daemon=True)
         self.thread.start()
 
     def serve(self):
-        conn, _ = self.server.accept()
+        try:
+            while True:
+                conn, _ = self.server.accept()
+                self.connections += 1
+                if not self.handle(conn) or not self.loop:
+                    return
+        except OSError:
+            return                              # close() woke accept().
+        finally:
+            self.server.close()                 # A later reconnect is refused at once.
+
+    def handle(self, conn):
+        """One connection; False once quit/exit stops the server."""
         with conn, conn.makefile("rw") as f:
             if self.first:                      # As zesdr does without a session.
                 f.write(json.dumps(self.first) + "\n")
                 f.flush()
-                return
+                return True
+            f.write("> ")                       # The connect prompt (after power-up).
+            f.flush()
             for line in f:
                 line = line.strip()
                 self.lines.append(line)
-                if line == "quit":
-                    return
+                if line in ("quit", "exit"):
+                    f.write(json.dumps({"res": 0, "cmd": line}) + "\n")
+                    f.flush()                   # The reply, then the server stops: no prompt.
+                    return False
+                if not line:
+                    f.write("> ")
+                    f.flush()
+                    continue
                 replies = self.answers(line)
                 if replies is None:
-                    return                      # The session ends.
+                    return True                 # The connection drops; the session stays.
                 for r in replies:
                     f.write(json.dumps(r) + "\n")
+                f.write("> ")
                 f.flush()
+        return True
 
     def close(self):
         self.server.close()
@@ -145,7 +172,7 @@ class TestRadio(unittest.TestCase):
             self.assertEqual(r.stream("duplex", "on")["counter"], 123456)
         self.service.thread.join(5)
         self.assertEqual(self.service.lines, [
-            "status", "rx lo 2440000000", "tx lo 2440000000", "rx lo", "rx rate 61440000",
+            "rx lo 2440000000", "tx lo 2440000000", "rx lo", "rx rate 61440000",
             "tx bandwidth 36864000", "tx gain -50", "tx gain -50.25", "rx gain",
             "init 1r1t 1 1", "tune", "init", "tune", "enable both", "slot 1 linux 6001", "slot 1 off",
             "tone tx 1 18 1", "tone off", "stream duplex on"])
@@ -180,6 +207,66 @@ class TestRadio(unittest.TestCase):
         self.assertIn("the session ended", str(e.exception))
         with self.assertRaises(zesdr.ZesdrError):
             r.command("status")
+
+    def test_prompt_sync_on_connect(self):
+        # The service sends "> " on connect; Radio() reads it and sends no
+        # probe (an empty line log), so the first line it sends is the
+        # caller's.
+        with self.radio() as r:
+            r.command("status")
+        self.service.thread.join(5)
+        self.assertEqual(self.service.lines, ["status"])
+
+    def test_reconnect_keeps_the_session(self):
+        # A continuous session: a setting made on one connection is read back
+        # after a reconnect (the server keeps the chip's state).
+        store = {}
+
+        def stateful(line):
+            words = line.split()
+            if words[0] == "slot" and len(words) >= 4:
+                store["port"] = int(words[3])
+                return ok(line, slot=int(words[1]), port=store["port"])
+            if words[0] == "slot":
+                return ok(line, slot=int(words[1]), port=store.get("port", 0))
+            return ok(line)
+
+        service = FakeService(stateful, loop=True)
+        self.addCleanup(service.close)
+        r = zesdr.Radio(port=service.port, timeout=5)
+        self.addCleanup(r.close)
+        r.slot(1, 6001)
+        r.reconnect()
+        self.assertEqual(r.command("slot 1")["port"], 6001)
+        self.assertGreaterEqual(service.connections, 2)
+
+    def test_dropped_connection_retried(self):
+        # A command that meets a dropped connection reconnects once and
+        # retries on the continuous session; the retry succeeds.
+        state = {"drops": 1}
+
+        def flaky(line):
+            if line == "ping":
+                if state["drops"]:
+                    state["drops"] -= 1
+                    return None             # Drop the connection this once.
+                return ok("ping", pong=1)
+            return ok(line)
+
+        service = FakeService(flaky, loop=True)
+        self.addCleanup(service.close)
+        with zesdr.Radio(port=service.port, timeout=5) as r:
+            self.assertEqual(r.command("ping")["pong"], 1)
+        self.assertEqual(service.connections, 2)
+
+    def test_quit_stops_the_server(self):
+        # quit gets its reply, then the server stops without a prompt; the
+        # connection ends and is not retried.
+        with self.radio() as r:
+            r.quit()
+            self.assertIsNone(r._sock)
+        self.service.thread.join(5)
+        self.assertEqual(self.service.lines, ["quit"])
 
 
 @unittest.skipUnless(HAVE_NUMPY, "no numpy on this computer")
@@ -260,7 +347,7 @@ class TestIQ(unittest.TestCase):
         self.radio.close()
         self.service.thread.join(5)
         self.assertEqual(self.service.lines,
-                         ["status", f"slot 1 linux {self.port}", "stream", "slot 1 off"])
+                         [f"slot 1 linux {self.port}", "stream", "slot 1 off"])
 
     def test_duplex(self):
         pulse = np.exp(2j * np.pi * 0.05 * np.arange(64)) * 0.5
@@ -343,7 +430,7 @@ class TestSpectrumEngine(unittest.TestCase):
             sw.close()
         probe.close()
         service.thread.join(5)
-        self.assertEqual(service.lines[1:6], [f"slot 3 linux {port}", "fastlock 0 2420000000", "fastlock 1 2465000000",
+        self.assertEqual(service.lines[0:5], [f"slot 3 linux {port}", "fastlock 0 2420000000", "fastlock 1 2465000000",
                                               "spectrum 2 10240 2048 scan_wait 6144000 blocks 1024 3072 2 16",
                                               "rx rate"])
         self.assertEqual(service.lines[-2:], ["spectrum off", "slot 3 off"])

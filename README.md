@@ -140,7 +140,7 @@ Every container built from this template has `zesdr`, a Python library for the b
 ```python
 from zesdr import IQ, Radio, SpectrumEngine
 
-with Radio() as radio:                  # A session: the AD9361 powered until it ends.
+with Radio() as radio:                  # Connect to the board's radio service (continuous session).
     radio.init("1r1t", rx=1, tx=1)      # One channel each way, then the data port tuned.
     radio.rx.rate = 61.44e6
     radio.rx.lo = radio.tx.lo = 2.44e9
@@ -152,7 +152,7 @@ with Radio() as radio:                  # A session: the AD9361 powered until it
 
 | Class | What |
 |---|---|
-| `Radio` | the session with the board's `zesdr` service on `127.0.0.1:9361`: one at a time, the chip held in reset when it ends. `rx` and `tx` have `lo`, `rate`, `bandwidth` and `gain`; `init`, `enable`, `stream`, `slot`, `tone`; `command(line)` sends any [zesdr command](https://github.com/bitqan-ae/ZeSDR/blob/main/docs/user/zesdr.md) and returns its reply as a dict; a failure raises `ZesdrError` |
+| `Radio` | the session with the board's `zesdr` listen server on `127.0.0.1:9361`: one continuous session, kept across disconnects; a new `Radio()` takes over and `reconnect()` resumes it, so a crashed program finds the radio as it was; `quit()` stops the server and holds the chip in reset. `rx` and `tx` have `lo`, `rate`, `bandwidth` and `gain`; `init`, `enable`, `stream`, `slot`, `tone`; `command(line)` sends any [zesdr command](https://github.com/bitqan-ae/ZeSDR/blob/main/docs/user/zesdr.md) and returns its reply as a dict; a failure raises `ZesdrError` |
 | `IQ` | the IQ stream on slot 1, bound to the container's own UDP socket on the board's link: `receive(sets)`, `transmit(samples, at=counter)`, `duplex(samples)` (a packet sent and the samples received at the same instants), `send` and `reply` (the same in two halves, so the next packet goes out while the last reply is worked on) |
 | `SpectrumEngine` | the gateware's spectrum engine on slot 3: `start(los)`, `scan()` (each LO's spectrum), `spectrum()` (joined), in dBFS |
 

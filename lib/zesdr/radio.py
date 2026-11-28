@@ -20,19 +20,27 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 #
-# The board's inetd runs `zesdr -i` for each connection to 127.0.0.1:9361:
-# one command a line in, one JSON line a reply out (ZeSDR's zesdr page,
-# https://github.com/bitqan-ae/ZeSDR/blob/main/docs/user/zesdr.md, has the
-# commands and their fields). The connection is the session: the AD9361 is
-# powered up as it opens (reset, init in 2R2T, the data port tuned) and held
-# in reset as it closes, however the program ends. One session at a time:
-# a second is refused while one is open.
+# The board runs a zesdr TCP listen server on 127.0.0.1:9361 (zesdr
+# --listen, started on demand by the notebooks card). It owns the AD9361
+# and serves one client at a time: one command a line in, one JSON line a
+# reply out, each followed by a prompt "> " (two bytes, no newline), so a
+# client reads until it sees the prompt and is then in sync (ZeSDR's zesdr
+# page, https://github.com/bitqan-ae/ZeSDR/blob/main/docs/user/zesdr.md, has
+# the commands and their fields). The chip is powered up on the first
+# client's connect (reset, init in 2R2T, the data port tuned) and the
+# session is continuous: it keeps the chip's state across a disconnect and
+# reconnect, so a new Radio() after a crashed kernel finds the radio as it
+# was. A fresh connection takes over the previous one, so a stale session is
+# reclaimed at once. The chip is held in reset only by quit/exit or the
+# server stopping. If a command finds the connection gone (a take-over, the
+# server restarted), the session reconnects once and retries it.
 
 import json
 import socket
 
 HOST, PORT = "127.0.0.1", 9361
 TIMEOUT_S = 60                          # The power-up and loopdelay take seconds.
+PROMPT = b"> "                          # The server's prompt: no newline.
 
 
 class ZesdrError(Exception):
@@ -43,6 +51,11 @@ class ZesdrError(Exception):
         self.reply = reply
         self.res, self.cmd = reply.get("res"), reply.get("cmd")
         super().__init__(f"{self.cmd}: {reply.get('error')} ({self.res})")
+
+
+class _Disconnected(Exception):
+    """The connection closed under us (a take-over, or the server stopped);
+    command() reconnects to the continuous session and retries once."""
 
 
 def number(value):
@@ -89,14 +102,17 @@ class _Path:
 
 
 class Radio:
-    """A zesdr session. As a context manager it ends with the block."""
+    """A zesdr session. As a context manager it closes the socket with the
+    block (the chip stays powered: the session is continuous, ended only by
+    the server)."""
 
     def __init__(self, host=HOST, port=PORT, timeout=TIMEOUT_S):
-        self._sock = socket.create_connection((host, port), timeout=timeout)
-        self._file = self._sock.makefile("rw", encoding="utf-8", newline="\n")
+        self._host, self._port, self._timeout = host, port, timeout
+        self._sock, self._buf = None, b""
         self.rx, self.tx = _Path(self, "rx"), _Path(self, "tx")
+        self._sock = socket.create_connection((host, port), timeout=timeout)
         try:
-            self.command("status")      # The power-up's failure, or a busy chip, shows here.
+            self._sync()        # The power-up's failure, or a busy chip, shows here.
         except BaseException:
             self.close()
             raise
@@ -107,42 +123,122 @@ class Radio:
     def __exit__(self, *exc):
         self.close()
 
+    def _recv(self):
+        """More bytes into the buffer; _Disconnected at the end of the
+        stream."""
+        try:
+            data = self._sock.recv(4096)
+        except OSError as exc:
+            raise _Disconnected() from exc
+        if not data:
+            raise _Disconnected()
+        self._buf += data
+
+    def _read_line(self):
+        """One newline-terminated line from the buffer (the newline dropped),
+        reading more as needed."""
+        while b"\n" not in self._buf:
+            self._recv()
+        line, self._buf = self._buf.split(b"\n", 1)
+        return line.decode("utf-8")
+
+    def _read_prompt(self):
+        """Read until the buffer ends with the prompt, then clear it: the
+        session is in sync, ready for the next command."""
+        while not self._buf.endswith(PROMPT):
+            self._recv()
+        self._buf = b""
+
+    def _sync(self):
+        """Read the server's prompt (sent on connect, after the lazy
+        power-up). A power-up failure or a busy chip arrives instead as one
+        JSON line, then the server closes: raise it."""
+        try:
+            while not self._buf.endswith(PROMPT):
+                if b"\n" in self._buf:
+                    line, self._buf = self._buf.split(b"\n", 1)
+                    raise ZesdrError(json.loads(line))
+                self._recv()
+            self._buf = b""
+        except _Disconnected:
+            raise ZesdrError({"res": -104, "cmd": "zesdr",
+                              "error": "the session ended before the prompt"})
+
+    def reconnect(self):
+        """Re-open the connection to the continuous session (a new kernel, or
+        after a take-over); the chip keeps its state. Takes over whoever
+        held it."""
+        if self._sock is not None:
+            try:
+                self._sock.close()
+            except OSError:
+                pass
+        self._sock, self._buf = None, b""
+        self._sock = socket.create_connection((self._host, self._port),
+                                              timeout=self._timeout)
+        self._sync()
+
     def command(self, line):
         """Any zesdr command; its reply as a dict, the log lines a command
-        writes before it (loopdelay's) in "logs". ZesdrError on a failure."""
+        writes before it (loopdelay's) in "logs". ZesdrError on a failure.
+        A dropped connection is reconnected once and the line retried."""
         if "\n" in line or "\r" in line:
             raise ValueError("one command, one line")
+        cmd = (line.split() or [""])[0]
         if self._sock is None:
-            raise ZesdrError({"res": -107, "cmd": line.split()[0], "error": "the session is closed"})
-        self._file.write(line + "\n")
-        self._file.flush()
+            raise ZesdrError({"res": -107, "cmd": cmd,
+                              "error": "the session is closed"})
+        try:
+            return self._exchange(line)
+        except _Disconnected:
+            pass                        # Reconnect to the continuous session and retry.
+        try:
+            self.reconnect()
+        except Exception:
+            self.close()
+            raise ZesdrError({"res": -104, "cmd": cmd,
+                              "error": "the session ended and could not be reopened"})
+        try:
+            return self._exchange(line)
+        except _Disconnected:
+            self.close()
+            raise ZesdrError({"res": -104, "cmd": cmd, "error": "the session ended"})
+
+    def _exchange(self, line):
+        """Write the line, read its reply (log lines first, then the res
+        line), then consume the prompt. _Disconnected if the socket closes."""
+        try:
+            self._sock.sendall((line + "\n").encode("utf-8"))
+        except OSError as exc:
+            raise _Disconnected() from exc
         logs = []
         while True:
-            text = self._file.readline()
-            if not text:
-                self.close()
-                raise ZesdrError({"res": -104, "cmd": line.split()[0], "error": "the session ended"})
-            reply = json.loads(text)
+            reply = json.loads(self._read_line())
             if "log" in reply and "res" not in reply:
                 logs.append(reply)
                 continue
-            if logs:
-                reply["logs"] = logs
-            if reply["res"] != 0:
-                if reply.get("cmd") == "zesdr":         # No session: busy, or no power-up.
-                    self.close()
-                raise ZesdrError(reply)
-            return reply
+            break
+        if reply.get("cmd") not in ("quit", "exit"):
+            self._read_prompt()         # quit/exit stop the server: no prompt follows.
+        if logs:
+            reply["logs"] = logs
+        if reply["res"] != 0:
+            # A command's error does not end the continuous session (the chip
+            # stays powered); only a no-session reply (busy, no power-up) does.
+            if reply.get("cmd") == "zesdr":
+                self.close()
+            raise ZesdrError(reply)
+        return reply
 
     def close(self):
-        """The session ends: the chip is held in reset."""
+        """The connection is closed. The chip stays powered: the session is
+        continuous, ended by quit/exit or the server, not by a disconnect."""
         if self._sock is not None:
             try:
-                self._file.close()
+                self._sock.close()
             except OSError:
                 pass
-            self._sock.close()
-            self._sock = None
+            self._sock, self._buf = None, b""
 
     # The commands most programs use; command() reaches every other.
 
@@ -170,6 +266,15 @@ class Radio:
 
     def status(self):
         return self.command("status")
+
+    def quit(self):
+        """The server stops: the chip is held in reset. The connection ends
+        with it."""
+        try:
+            self.command("quit")
+        except ZesdrError:
+            pass                        # The server may close before the reply.
+        self.close()
 
     def tone(self, fraction=None, level_db=0, channels=None):
         """The chip's test tone into its transmit path at fraction/32 of

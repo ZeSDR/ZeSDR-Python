@@ -577,12 +577,14 @@ class Programs(unittest.TestCase):
             (Path(d) / "qemu-arm").write_text("disabled\n")
             self.assertTrue(any("qemu does not run" in p for p in installer.check_computer(Path(d) / "qemu-arm")))
 
-    def test_proxy_in_the_help(self):
-        # As Go's flag package prints it, one dash; none in 0.1's help.
-        with_proxy = "Usage of zesdr-server:\n  -listen value\n  -proxy value\n    \tpass PREFIX\n"
-        without = "Usage of zesdr-server:\n  -listen value\n    \tbind ADDRESS, not a -proxy\n"
-        self.assertTrue(installer.re.search(r"^\s*--?proxy\b", with_proxy, installer.re.M))
-        self.assertFalse(installer.re.search(r"^\s*--?proxy\b", without, installer.re.M))
+    def test_proxy_in_the_binary(self):
+        # The usage --proxy has in the server's binary, read without running it.
+        with tempfile.TemporaryDirectory() as d:
+            binary = Path(d) / "zesdr-server"
+            binary.write_bytes(b"\x7fELF..pass PREFIX of port 443 ... as PREFIX=HOST:PORT; repeatable..")
+            self.assertTrue(installer.has_proxy(binary))
+            binary.write_bytes(b"\x7fELF..bind ADDRESS, httputil.ReverseProxy, no_proxy..")
+            self.assertFalse(installer.has_proxy(binary))
 
     def test_flags_for_the_board(self):
         self.assertEqual(installer.ROOT_CFLAGS, "-O2 -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard")

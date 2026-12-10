@@ -116,6 +116,9 @@ INDEX_SHORT_SHA256 = 12                        # The digits of a SHA-256 the tab
 BUILDER_IMAGE = ("ghcr.io/zesdr/zesdr-builder:0.4"
                  "@sha256:5cff6e088a385afae22d17cf77225261f287cb33e23b7896e6a29abd3c587b61")
 
+# The builder image's strip for the board's ARM, run natively.
+BUILDER_STRIP = "/opt/zesdr/sdk/bin/arm-buildroot-linux-musleabihf-strip"
+
 # The card: its server's directory and files, and what the start script is.
 CARD_SERVER = "zesdr-server"
 CARD_CONFIG = f"{CARD_SERVER}/config.json"
@@ -123,6 +126,7 @@ CARD_ROOTFS = f"{CARD_SERVER}/rootfs.sqfs"
 CARD_FILES = ("BOOT.BIN", "AUTOEXEC.BAT", CARD_CONFIG, CARD_ROOTFS)
 CARD_SERVER_ARGS = ["/usr/bin/zesdr-server"]
 CARD_SERVER_BINARY = "usr/bin/zesdr-server"
+CARD_PROXY_USAGE = b"as PREFIX=HOST:PORT"      # --proxy's usage in the server's binary (ARCH-140).
 CARD_START = "usr/libexec/zesdr-card/start"
 CARD_RESTART_S = 5                             # Seconds before the application starts again.
 CARD_APP_NAME = re.compile(r"[a-z][a-z0-9_]*")
@@ -759,13 +763,13 @@ def strip_root(root, remove=()):
     return [(what, b, n) for what, (b, n) in report.items()]
 
 
-def strip_binaries(root, builder):
+def strip_binaries(root):
     """Every library and executable of `root` stripped (--strip-unneeded)
-    by the board's own strip, run under qemu in the builder root, `root`
-    bound into it; what is no ELF file is left as it is."""
-    find = ("find /mnt/target -type f \\( -name '*.so' -o -name '*.so.*' -o -perm -u+x \\) "
-            "-exec strip --strip-unneeded {} + 2>/dev/null; true")
-    on_board(builder, ["/bin/sh", "-c", find], "stripping", binds=((root, "/mnt/target"),))
+    by the builder image's strip for the board's ARM, run natively; what
+    is no ELF file is left as it is."""
+    find = (f"find {shlex.quote(bind_path(root))} -type f \\( -name '*.so' -o -name '*.so.*' -o -perm -u+x \\) "
+            f"-exec {BUILDER_STRIP} --strip-unneeded {{}} + 2>/dev/null; true")
+    run(builder_command(["sh", "-c", find], [root]), "stripping")
 
 
 def alpine_root(data, downloads, out, key):
@@ -807,7 +811,7 @@ def alpine_root(data, downloads, out, key):
         if count:
             say("stripped", f"{what}: {count} paths, {mib(removed)}")
     unstripped = size_of(root)
-    strip_binaries(root, builder)
+    strip_binaries(root)
     shutil.rmtree(builder)
     say("stripped", f"the binaries' symbols: {mib(unstripped - size_of(root))}")
     say("the root", f"{mib(before)} -> {mib(size_of(root))}")
@@ -820,9 +824,16 @@ def alpine_root(data, downloads, out, key):
 
 def compile_bytecode(root, directories):
     """The bytecode of every Python source below `directories` of `root`
-    that has none or an older one, by the board's own Python under qemu."""
+    that has none or an older one: by this computer's Python when it is
+    the board's version (the same bytecode), the paths in it the board's;
+    else by the board's own Python under qemu."""
     before = sum(1 for _ in root.rglob("*.pyc"))
-    on_board(root, ["/usr/bin/python3", "-m", "compileall", "-q", "-j", "0", *directories], "compiling the bytecode")
+    if (root / f"usr/lib/python{sys.version_info[0]}.{sys.version_info[1]}").is_dir():
+        run([sys.executable, "-I", "-m", "compileall", "-q", "-j", "0", "-s", str(root), "-p", "/",
+             *(str(root / d.lstrip("/")) for d in directories)], "compiling the bytecode")
+    else:
+        on_board(root, ["/usr/bin/python3", "-m", "compileall", "-q", "-j", "0", *directories],
+                 "compiling the bytecode")
     say("compiled", f"the bytecode of {sum(1 for _ in root.rglob('*.pyc')) - before} modules")
 
 
@@ -1094,13 +1105,10 @@ def warm(app_dir, app, root, kept, key):
     return size_of(cache)
 
 
-def server_options(root):
-    """The server's --help and --version, run in `root` under qemu: its
-    help text (Go's flag package names each option with one dash, and
-    ends with status 2) and its version line."""
-    help_text = on_board(root, ["/bin/sh", "-c", f"/{CARD_SERVER_BINARY} --help 2>&1; true"], "zesdr-server --help")
-    version = on_board(root, [f"/{CARD_SERVER_BINARY}", "--version"], "zesdr-server --version")
-    return help_text, version.strip()
+def has_proxy(binary):
+    """Whether the server's binary at `binary` has --proxy: its usage, as
+    the binary holds it, read without running it."""
+    return CARD_PROXY_USAGE in binary.read_bytes()
 
 
 def make_squashfs(root, image):
@@ -1165,9 +1173,9 @@ def install(card_path, app_dir, app, alpine, alpine_key, data, zesdr, gateware, 
         shutil.copytree(alpine, root, symlinks=True)
         copy_tree(server, root)
         shutil.rmtree(server)
-        help_text, version = server_options(root)
-        say("server", f"{version} ({card_path.name})")
-        if app["proxy"] and not re.search(r"^\s*--?proxy\b", help_text, re.M):
+        say("server", f"SHA-256 {binary[:12]}, {'with' if has_proxy(root / CARD_SERVER_BINARY) else 'without'} "
+                      f"--proxy ({card_path.name})")
+        if app["proxy"] and not has_proxy(root / CARD_SERVER_BINARY):
             raise InstallerError(f"{card_path.name}: its zesdr-server has no --proxy (ARCH-140), which "
                                  f"app.json's proxy needs: a card of a later release")
 

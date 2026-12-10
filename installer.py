@@ -1033,7 +1033,8 @@ def warm(app_dir, app, root):
 
 def server_options(root):
     """The server's --help and --version, run in `root` under qemu: its
-    help text and its version line."""
+    help text (Go's flag package names each option with one dash, and
+    ends with status 2) and its version line."""
     help_text = on_board(root, ["/bin/sh", "-c", f"/{CARD_SERVER_BINARY} --help 2>&1; true"], "zesdr-server --help")
     version = on_board(root, [f"/{CARD_SERVER_BINARY}", "--version"], "zesdr-server --version")
     return help_text, version.strip()
@@ -1103,7 +1104,7 @@ def install(card_path, app_dir, app, alpine, data, zesdr, gateware, out):
         shutil.rmtree(server)
         help_text, version = server_options(root)
         say("server", f"{version} ({card_path.name})")
-        if app["proxy"] and "--proxy" not in help_text:
+        if app["proxy"] and not re.search(r"^\s*--?proxy\b", help_text, re.M):
             raise InstallerError(f"{card_path.name}: its zesdr-server has no --proxy (ARCH-140), which "
                                  f"app.json's proxy needs: a card of a later release")
 

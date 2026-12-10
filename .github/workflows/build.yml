@@ -1,7 +1,7 @@
 #
-# build.yml: builds the microSD card on every push and pull request with
-# tools/build.py, runs the tests, and keeps the card as the artifact
-# zesdr-sdcard; a tag v* also gets a release with zesdr-sdcard.zip
+# build.yml: on every push and pull request, runs the tests and makes the
+# cards with installer.py, one for each board of zesdr.org's latest release,
+# kept as the artifact cards; a tag v* also gets a release with them
 #
 # Copyright (c) 2026 Milosch Meriac <meriac@bitqan.ae>
 #    developed at Bitqan Systems Design (bitqan.ae)
@@ -21,9 +21,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 #
-# The build is tools/build.py's, the same as on one's own Ubuntu computer;
-# this file only installs what build.py asks for (squashfs-tools, qemu), and numpy
-# for the tests (the server's, the radio library's). GitHub's own actions are pinned by commit.
+# The cards are installer.py's, the same as on one's own computer; this
+# file only installs what make depend and make builder do, and numpy for
+# the tests. GitHub's own actions are pinned by commit.
 
 name: build
 
@@ -37,30 +37,35 @@ permissions:
   contents: write                       # The release, on a tag.
 
 jobs:
-  card:
-    runs-on: ubuntu-26.04            # Its squashfs-tools has LZ4; 24.04's has not.
+  cards:
+    runs-on: ubuntu-26.04
     steps:
-      - name: Check out
+      - name: Check out, with the ZeSDR submodule
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          submodules: true
 
-      - name: Install what build.py needs
-        run: sudo apt-get update && sudo apt-get install -y squashfs-tools qemu-user qemu-user-binfmt python3-numpy
-
-      - name: Build the card
-        run: python3 tools/build.py
+      - name: Install what installer.py needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends podman qemu-user qemu-user-binfmt python3-numpy
+          make builder
 
       - name: Test
-        run: python3 -m unittest discover -s tests -v
+        run: make test
 
-      - name: Keep the card
+      - name: Make the cards
+        run: ./installer.py antsdr_e200 plutosky_r2
+
+      - name: Keep the cards
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: zesdr-sdcard
-          path: build/sdcard/
+          name: cards
+          path: build/zesdr-sdcard-*.zip
           if-no-files-found: error
 
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" build/zesdr-sdcard.zip --title "$GITHUB_REF_NAME" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" build/zesdr-sdcard-*.zip --title "$GITHUB_REF_NAME" --generate-notes

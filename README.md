@@ -1,4 +1,4 @@
-# zesdr-python
+# ZeSDR-Python
 
 [![build](https://github.com/bitqan-ae/zesdr-python/actions/workflows/build.yml/badge.svg)](https://github.com/bitqan-ae/zesdr-python/actions/workflows/build.yml)
 

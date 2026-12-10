@@ -1,0 +1,4 @@
+[submodule "ZeSDR"]
+	path = ZeSDR
+	url = https://github.com/ZeSDR/ZeSDR.git
+	shallow = true

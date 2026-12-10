@@ -1,201 +1,173 @@
 # ZeSDR-Python
 
-[![build](https://github.com/bitqan-ae/zesdr-python/actions/workflows/build.yml/badge.svg)](https://github.com/bitqan-ae/zesdr-python/actions/workflows/build.yml)
+[![build](https://github.com/ZeSDR/ZeSDR-Python/actions/workflows/build.yml/badge.svg)](https://github.com/ZeSDR/ZeSDR-Python/actions/workflows/build.yml)
 
-A template for Python applications on a [ZeSDR](https://github.com/bitqan-ae/ZeSDR) board (the
-MicroPhase AntSDR E200 running ZeSDR's firmware): your program runs in a container from the
-board's microSD card, with Python, numpy, the network and the gateware's registers at hand. No
-embedded toolchain, no firmware build: you edit Python, GitHub builds the card, you unzip it onto
-a microSD card. The example is a web page on port 80 that switches the board's LED, runs numpy
-and reads a gateware register live:
+A template for Python applications on a [ZeSDR](https://github.com/ZeSDR/ZeSDR) board (the
+MicroPhase AntSDR E200 or the PlutoSky R2 running ZeSDR's firmware). Your program runs on the
+board, beside the radio server, from the board's microSD card, with Python, numpy and the radio
+at hand. No embedded toolchain and no firmware build: you edit Python, and
+[`installer.py`](installer.py) takes ZeSDR's released card from
+[zesdr.org](https://zesdr.org/sdcard.html) and makes a new card with your application in it.
 
-![The example's web page: "ZeSDR Python Container: Hello World", the LED button, numpy finding a test tone, the AD9361's data clock read from the gateware, ZeSDR and LiteX SDR logos bouncing behind](docs/images/screenshot.png)
+The example is a web page at `https://zesdr-XXXX.local/hello/`, behind the board's web password. It
+runs numpy and shows the FPGA's temperature and supplies and the AD9361's state, read from the
+radio server live:
 
-What the board does with a card, and what a container gets there, is ZeSDR's
-[software from the microSD card](https://github.com/bitqan-ae/ZeSDR/blob/main/docs/user/containers.md).
+![The example's web page: "ZeSDR Python Container: Hello World", numpy finding a test tone, the board's readings, ZeSDR and LiteX SDR logos bouncing behind](docs/images/screenshot.png)
+
+## How it fits together
+
+A released card holds `BOOT.BIN` (the board's firmware), `AUTOEXEC.BAT` (which keeps the radio
+server running) and the radio server's container, `zesdr-server/`, with its root
+`rootfs.sqfs`. `installer.py` keeps the first two byte for byte and gives the container a new root:
+
+1. Alpine Linux for the board's Cortex-A9, with the packages of [`packages.yaml`](packages.yaml),
+   each pinned by its SHA-256;
+2. the released radio server's own files, unchanged;
+3. ZeSDR's Python client, `zesdr_client`, and its command line, `zesdr`, from the
+   [`ZeSDR`](https://github.com/ZeSDR/ZeSDR) submodule;
+4. your application, [`app/`](app).
+
+The container starts your program first, then the radio server, which serves the board's page at
+`/`, the radio at `/api`, and passes your application's prefix (`/hello`) on to your program,
+after the same password and over the same certificate. One address, one password, one container.
 
 ## Step by step
 
 ### 1. Make your own repository
 
 On this repository's GitHub page, press **Use this template**, then **Create a new repository**,
-give it a name, and clone it:
+give it a name, and clone it, shallow; `make depend` (below) adds ZeSDR, shallow too and without
+its own submodules, which the installer does not need:
 
 ```sh
-git clone git@github.com:<you>/<your-repository>.git
+git clone --depth 1 git@github.com:<you>/<your-repository>.git
 cd <your-repository>
 ```
 
 ### 2. Change the application
 
-Everything that goes onto the card is in [`sdcard/`](sdcard):
+Everything that goes into the card is in [`app/`](app):
 
 | File | What |
 |---|---|
-| [`sdcard/AUTOEXEC.BAT`](sdcard/AUTOEXEC.BAT) | the script the board runs when the card goes in: starts the container |
-| [`sdcard/HELLO/config.json`](sdcard/HELLO/config.json) | the container's configuration: the program to run, its user, mounts |
-| [`sdcard/HELLO/www/server.py`](sdcard/HELLO/www/server.py) | the example's web server: the page, the LED, numpy, the register |
-| [`sdcard/HELLO/www/index.html`](sdcard/HELLO/www/index.html) | its page |
-| [`lib/zesdr/`](lib/zesdr) | the radio's library, in every container ([below](#the-radio-from-python)) |
+| [`app/app.json`](app/app.json) | its name (the new card's zip ends with it), the program to start and its environment, the prefix and loopback port the radio server passes on to it, mounts of its own |
+| [`app/root/`](app/root) | the files laid into the container's root: the example's [`server.py`](app/root/usr/share/hello/server.py) and its page |
+| `app/card/` | files put onto the card beside the server's (none in the example) |
+| `app/warm.py` | caches made ahead, under qemu, when the card is made (none in the example) |
 
-The application stays on the card, beside the container's root (`HELLO/rootfs.sqfs`, which the
-build makes): change [`server.py`](sdcard/HELLO/www/server.py) or the page as you like. On the board the container sees its
-directory at the same path as the board does, `/media/sd/HELLO`, and has `/media/temp` (up to
-64 MiB) to write to.
-
-For a container of another name, rename [`sdcard/HELLO`](sdcard/HELLO) and its paths in [`AUTOEXEC.BAT`](sdcard/AUTOEXEC.BAT) and in
-[`config.json`](sdcard/HELLO/config.json) (`/media/sd/HELLO/...`).
+The program listens on the board's loopback alone (`127.0.0.1`, the port app.json names), and
+serves below its prefix. It reaches the radio with `zesdr_client` on the board's Unix socket,
+which needs no login ([below](#the-radio-from-python)).
 
 ### 3. Add Python packages
 
-The container's root is Alpine Linux with Python and numpy, every package pinned by its SHA-256
-in [`packages.yaml`](packages.yaml). To add one from Alpine's repository (`py3-...`):
-
 ```sh
-tools/pin.py py3-scipy
+./installer.py pin py3-scipy
 ```
 
-It finds the package and everything it needs, downloads them, records their hashes in
-[`packages.yaml`](packages.yaml) and prints what it added. `tools/pin.py --help` lists the rest (removing a
-package, another Alpine release, pinning again after Alpine has moved a package on).
+finds Alpine's package and everything it needs, downloads them, records their hashes in
+[`packages.yaml`](packages.yaml) and prints what it added. `./installer.py pin --help` lists the
+rest: removing a package, a package from PyPI (`--pypi marimo==0.26.0`, compiled for the board
+when PyPI has only its source), another Alpine release, pinning again after Alpine has moved one on.
 
-A package another one names but your application never uses can be left out, with everything
-only it needs: `tools/pin.py --leave-out py3-qt5` (Jupyter's `nbconvert` names Qt, for an
-export through it, and with it X11 and Mesa). This template leaves out `py3-numpy-tests`, numpy's
-own test suite, which apk would add beside numpy.
+### 4. Make the card
 
-A package Alpine does not have comes from PyPI:
+On GitHub: push, and every run keeps the cards of both boards as its artifact `cards`; a tag
+`v*` makes a release of them ([building on GitHub](docs/build-on-github.md)).
+
+On your own Linux computer ([building on Linux](docs/build-on-linux.md)):
 
 ```sh
-tools/pin.py --pypi narwhals                 # the newest version
-tools/pin.py --pypi msgspec==0.22.0          # a version of your choice
+make depend builder              # once: podman, qemu, the submodule, ZeSDR's builder image
+make list                        # the released cards
+make card BOARD=plutosky_r2      # the board's latest card, with app/ installed (or antsdr_e200)
 ```
 
-It pins the package's pure wheel, or its source when it has compiled parts (the build then
-compiles it for the board), and names whatever the package needs that neither Alpine's packages
-nor PyPI pins cover yet: pin those too (`py3-...` or `--pypi`). A package from source needs the
-board's compiler for the build: `tools/pin.py --build build-base --build python3-dev
---build py3-pip --build py3-setuptools --build py3-wheel`. These go into the builder alone,
-never into the card.
-
-The build checks the finished root by importing modules with the board's Python;
-`tools/pin.py --check NAME` adds one (this template checks `numpy` and `zesdr`).
-
-### 4. Build the card
-
-Two ways, the same result, `zesdr-sdcard.zip`:
-
-- [With GitHub](docs/build-on-github.md): push, and GitHub Actions builds it; nothing to install.
-- [On your own Ubuntu computer](docs/build-on-ubuntu.md): `python3 tools/build.py`.
+It ends with the new card's path, `build/zesdr-sdcard-plutosky_r2-<version>-hello.zip`, and its
+SHA-256.
 
 ### 5. Put it onto a microSD card
 
-Take a microSD card formatted FAT32 (as cards come), unzip `zesdr-sdcard.zip` onto its root, and
-eject it:
+Unzip it onto the root of a FAT32 microSD card (SDHC, 32 GB at most):
 
 ```sh
-unzip zesdr-sdcard.zip -d /media/$USER/<card>/
+unzip build/zesdr-sdcard-plutosky_r2-<version>-hello.zip -d /media/$USER/<card>/
 sync
 ```
 
-The card's root then holds [`AUTOEXEC.BAT`](sdcard/AUTOEXEC.BAT) and [`HELLO/`](sdcard/HELLO).
+A board new to ZeSDR boots from this card as from the released one: ZeSDR's
+[README](https://github.com/ZeSDR/ZeSDR#from-a-microsd-card-then-for-good) goes step by step.
 
-### 6. Run it on the board
+### 6. Open it
 
-Put the card into the slot of the running board. Within about two seconds its serial console
-shows:
-
-```
-sd: mmcblk0p1 at /media/sd
-autoexec: running /media/sd/AUTOEXEC.BAT
-autoexec: Hello world from the SD card at /media/sd
-autoexec: zesdr-launch: hello runs, from /media/sd/HELLO
-autoexec: zesdr-launch: zesdr-XXXX.local at <IP address>: http://zesdr-XXXX.local/ and http://<IP address>/
-autoexec: AUTOEXEC.BAT ended, exit status 0
-hello: serving http://zesdr-XXXX.local/ on port 80, numpy 2.4.6
-```
-
-Open the address it names in a browser. A card that is in at boot runs as the boot ends.
-
-### 7. Change the application without building again
-
-Only [`packages.yaml`](packages.yaml) changes the container's root; [`server.py`](sdcard/HELLO/www/server.py) and the page are files on the
-card. Edit them on the card (on your computer, or on the board over SSH), then start the
-container again:
+Set the board's web password once, over SSH (or `console.py provision --web-password` over its
+serial console):
 
 ```sh
-ssh zesdr@zesdr-XXXX.local
-sudo mount -o remount,rw /media/sd                 # the card is read-only by default
-vi /media/sd/HELLO/www/server.py
-sudo mount -o remount,ro /media/sd
-sudo zesdr-launch stop hello
-sudo zesdr-launch start /media/sd/HELLO
+ssh zesdr@zesdr-XXXX.local 'sudo zesdr-credential password set' < password.txt
 ```
+
+Then open `https://zesdr-XXXX.local/hello/`. The browser warns once about the certificate, which
+the board made itself: compare its fingerprint with
+`ssh zesdr@zesdr-XXXX.local sudo zesdr-credential fingerprint` before you accept it. Any user name
+and the web password let you in.
 
 ## The radio from Python
 
-Every container built from this template has `zesdr`, a Python library for the board's radio
-([`lib/zesdr`](lib/zesdr), installed into the container's Python by the build):
+Your program has ZeSDR's own client, [`zesdr_client`](https://github.com/ZeSDR/ZeSDR/tree/main/host/zesdr_client):
 
 ```python
-from zesdr import IQ, Radio, SpectrumEngine
+from zesdr_client import Board
+from zesdr_client.iq import IQ
+from zesdr_client.radio import Radio
 
-with Radio() as radio:                  # Connect to the board's radio service (continuous session).
-    radio.init("1r1t", rx=1, tx=1)      # One channel each way, then the data port tuned.
-    radio.rx.rate = 61.44e6
-    radio.rx.lo = radio.tx.lo = 2.44e9
+with Board.connect() as board, Radio(board) as radio:    # The board's own socket; the radio's lease.
+    radio.init("1r1t", rx=1, tx=1)
+    radio.rx.rate = 3.84e6
+    radio.rx.lo = 2.44e9
     radio.rx.gain = 20
-    radio.tx.gain = -50                 # dB: TX1's attenuation
-    iq = IQ(radio)                      # The IQ stream, bound to this program.
-    samples, counter = iq.receive(4096) # Complex samples (complex64), full scale 1.0.
+    with IQ(radio) as iq:
+        iq.stream_rx(1)
+        samples, counter = iq.receive(4096)              # complex64, full scale 1.0.
 ```
 
-| Class | What |
-|---|---|
-| `Radio` | the session with the board's `zesdr` listen server on `127.0.0.1:9361`: one continuous session, kept across disconnects; a new `Radio()` takes over and `reconnect()` resumes it, so a crashed program finds the radio as it was; `quit()` stops the server and holds the chip in reset. `rx` and `tx` have `lo`, `rate`, `bandwidth` and `gain`; `init`, `enable`, `stream`, `slot`, `tone`; `command(line)` sends any [zesdr command](https://github.com/bitqan-ae/ZeSDR/blob/main/docs/user/zesdr.md) and returns its reply as a dict; a failure raises `ZesdrError` |
-| `IQ` | the IQ stream on slot 1, bound to the container's own UDP socket on the board's link: `receive(sets)`, `transmit(samples, at=counter)` (any length, at once by default: split into packets that play back to back), `duplex(samples)` (a packet sent and the samples received at the same instants), `send` and `reply` (the same in two halves, so the next packet goes out while the last reply is worked on) |
-| `SpectrumEngine` | the gateware's spectrum engine on slot 3: `start(los)`, `scan()` (each LO's spectrum), `spectrum()` (joined), in dBFS |
-
-How the container reaches the radio is ZeSDR's
-[the radio from a container](https://github.com/bitqan-ae/ZeSDR/blob/main/docs/user/containers.md#the-radio-from-a-container).
-[zesdr-jupyter](https://github.com/bitqan-ae/zesdr-jupyter), made from this template, uses it from
-Jupyter notebooks.
+`Board.connect()` without an address takes the board's Unix socket, `/run/zesdr/server.sock`:
+no key, no password. `Radio(board)` takes the radio's lease and gives it back, powered down,
+when the block ends. Its requests are the radio server's protocol; `zesdr` on the board's
+`PATH` is its command line (`zesdr status`, `zesdr help`).
 
 ## Good to know
 
-- **Built for ARMv7.** The packages are Alpine's `armv7` port, not `armhf`, which is built for
-  the first Raspberry Pi's ARMv6 and its VFPv2 and leaves the board's Cortex-A9 half used.
-  Measured on the board: OpenBLAS runs its `ARMV7` core instead of `ARMV6`, single-precision
-  matrix products 24 % faster (1732 against 1396 MFLOP/s for 256×256); everything is Thumb-2.
-  Alpine's numpy uses no NEON on 32-bit ARM in either port. What the build compiles itself gets
-  `-mcpu=cortex-a9 -mfpu=neon`.
-- **Stripped.** The build removes from the root what nothing on the board runs (tests,
-  documentation, headers, sources, type stubs, caches: [tools/strip.py](tools/strip.py) lists
-  every rule) and the libraries' symbols, with the board's own `strip`; the hello world's root
-  goes from 65 to 60 MiB, its squashfs is 33 MiB.
-- **Fast to start.** The build compiles the bytecode of what comes from PyPI (the board's root
-  is read-only: Python would compile it again at every start) and can make caches ahead
-  (`tools/warm.py`, onto the card as `cache/`);
-  [building on Ubuntu](docs/build-on-ubuntu.md#2-what-it-does) says how.
-- **Trust.** A card is trusted like the board's console: [`AUTOEXEC.BAT`](sdcard/AUTOEXEC.BAT) runs as the board's user
-  `zesdr`, who may use `sudo`. Put in only cards you made.
-- **The register's offset** ([`registers.json`](sdcard/HELLO/www/registers.json)) does not depend on the gateware's build: ZeSDR
-  keeps every register's offset for good.
-- **The page's style** comes from Tailwind CSS's CDN: the browser needs the internet for it.
-- **Tests.** `python3 -m unittest discover -s tests` (the library's need numpy); with a board,
-  `ZESDR_BOARD=zesdr-XXXX.local python3 -m unittest tests.test_board` checks the running card.
+- **The radio server stays as released.** Its binary, its pages and its settings are the
+  card's; the installer checks the binary's SHA-256 in the new root, and refuses a card whose
+  container starts anything but the server, or whose server has no `--proxy` when app.json asks
+  for one.
+- **A new ZeSDR release:** run the installer again; it takes the latest card. ZeSDR's own server
+  install over SSH refuses such a card, as its `config.json` is not the release's.
+- **Nothing runs as root on your computer.** The board's programs (its Python, its pip, its
+  `strip`) run in podman under qemu, ZeSDR's tools in its builder image.
+- **Trust.** Your program runs as the radio server's user, with its devices and its folder of
+  the board's store: a card is trusted like the board's console. Put in only cards you made.
+- **Keeping data.** The card is read-only. `/media/temp` (up to 64 MiB) is scratch space;
+  `/persistent/apps/zesdr-server/` is the container's folder in the board's flash, small and
+  kept.
+- **Tests.** `make test`; with a board, `ZESDR_BOARD=zesdr-XXXX.local ZESDR_WEB_PASSWORD=...
+  make test` checks the running card.
 
 ## Troubleshooting
 
 | What you see | Why, and what to do |
 |---|---|
-| No `autoexec:` lines on the console | The card has no FAT partition, or [`AUTOEXEC.BAT`](sdcard/AUTOEXEC.BAT) is not in its root (unzip the zip's contents, not its folder), or the board has `/persistent/etc/autoexec-off`. |
-| `AUTOEXEC.BAT has no #! line` | It must start with `#!/bin/sh`. |
-| `crun did not start hello` | The container's configuration is wrong; the console shows crun's message, prefixed `hello:`. |
-| A build stops at a download | Alpine keeps only each package's newest build: run [`tools/pin.py`](tools/pin.py) to pin the current ones, and commit [`packages.yaml`](packages.yaml). |
+| `this computer cannot install yet` | It names what is missing, with the line that installs it: `make depend builder`. |
+| `its zesdr-server has no --proxy` | The card's release predates the proxy: take a later card, or drop `proxy` from app.json. |
+| A download stops (`HTTP Error 404`) | Alpine keeps only each package's newest build: `./installer.py pin`, then commit [`packages.yaml`](packages.yaml). |
+| `the check (import ...) failed` | A module does not import in the finished root: a package missing from [`packages.yaml`](packages.yaml). |
+| The page says *No web password* | Set it, as in step 6. |
 
 ## Licence
 
-Apache-2.0 ([LICENSE](LICENSE)). The card built from this template carries Alpine Linux's
-packages under their own licences, among them GPL software (BusyBox, readline): whoever gives a
-card to others offers its corresponding source. Developed with the help of Anthropic's Claude Code.
+Apache-2.0 ([LICENSE](LICENSE)). The card made from this template carries Alpine Linux's packages
+and ZeSDR's release under their own licences, among them GPL software (BusyBox, readline):
+whoever gives a card to others offers its corresponding source. Developed with the help of
+Anthropic's Claude Code.

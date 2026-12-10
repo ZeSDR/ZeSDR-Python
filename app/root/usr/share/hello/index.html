@@ -1,7 +1,8 @@
 <!doctype html>
 <!--
-  index.html: the hello-world container's page: the board's LED, numpy and a
-  gateware register, eight ZeSDR and LiteX SDR logos bouncing off each other
+  index.html: the hello-world application's page: numpy, the FPGA's and the
+  AD9361's state from the radio server, eight ZeSDR and LiteX SDR logos
+  bouncing off each other
 
   Copyright (c) 2026 Milosch Meriac <meriac@bitqan.ae>
      developed at Bitqan Systems Design (bitqan.ae)
@@ -21,9 +22,10 @@
 
   SPDX-License-Identifier: Apache-2.0
 
-  Served by server.py; Tailwind CSS 3.4.17 comes from its CDN, so the browser
-  needs the internet for the styling. The state arrives over the WebSocket /ws;
-  the button sends "toggle".
+  Served by server.py at https://zesdr-XXXX.local/hello/, through the radio
+  server (its --proxy); Tailwind CSS 3.4.17 comes from its CDN, so the browser
+  needs the internet for the styling. The state arrives once a second over the
+  WebSocket ws beside the page.
 -->
 <html lang="en">
 <head>
@@ -45,20 +47,18 @@
       <p class="mt-2 text-slate-300">from a container on the microSD card of
         <span id="host" class="font-semibold text-white">the board</span></p>
 
-      <button id="led" disabled
-        class="mt-8 flex w-full items-center justify-center gap-4 rounded-2xl bg-slate-800 px-6 py-5 text-xl font-bold transition hover:bg-slate-700 active:scale-95 disabled:opacity-50">
-        <span id="lamp" class="h-6 w-6 rounded-full bg-red-950 ring-2 ring-red-900 transition"></span>
-        <span id="label">connecting...</span>
-      </button>
-
       <dl class="mt-8 grid grid-cols-2 gap-4 text-sm">
         <div class="rounded-2xl bg-black/30 p-4">
           <dt class="text-slate-400">numpy</dt>
           <dd id="numpy" class="mt-1 text-lg font-semibold">-</dd>
         </div>
         <div class="rounded-2xl bg-black/30 p-4">
-          <dt class="text-slate-400">AD9361 data clock (gateware register)</dt>
-          <dd id="clock" class="mt-1 text-lg font-semibold">-</dd>
+          <dt class="text-slate-400">The FPGA (zesdr_client)</dt>
+          <dd id="fpga" class="mt-1 text-lg font-semibold">-</dd>
+        </div>
+        <div class="col-span-2 rounded-2xl bg-black/30 p-4">
+          <dt class="text-slate-400">The AD9361 (zesdr_client)</dt>
+          <dd id="chip" class="mt-1 text-lg font-semibold">-</dd>
         </div>
       </dl>
       <p id="status" class="mt-6 text-xs text-slate-500">connecting to the board...</p>
@@ -66,32 +66,30 @@
   </main>
 
   <script>
-    // The state from the board, over the WebSocket on the page's own port.
+    // The state from the board, over the WebSocket beside the page: wss://
+    // as the page is https://, its path the page's own (/hello/ws).
     const $ = id => document.getElementById(id);
-    let socket;
     function connect() {
-      socket = new WebSocket(`ws://${location.host}/ws`);
+      const url = new URL("ws", location.href);
+      url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+      const socket = new WebSocket(url);
       socket.onmessage = event => {
         const s = JSON.parse(event.data);
         $("host").textContent = `${s.host}.local`;
-        $("led").disabled = s.led === null;
-        $("label").textContent = s.led === null ? "no LED" : s.led ? "LED on: switch it off" : "LED off: switch it on";
-        $("lamp").className = "h-6 w-6 rounded-full transition " +
-          (s.led ? "bg-red-500 ring-2 ring-red-300 shadow-[0_0_24px_6px_rgba(239,68,68,0.8)]"
-                 : "bg-red-950 ring-2 ring-red-900");
         $("numpy").textContent = `${s.numpy}: found the 1 kHz tone at ${s.tone_hz.toFixed(1)} Hz`;
-        $("clock").textContent = s.data_clk_hz === null ? "no register"
-          : s.data_clk_hz === 0 ? "0 Hz: the AD9361 is in reset"
-          : `${(s.data_clk_hz / 1e6).toFixed(3)} MHz`;
+        $("fpga").textContent = s.fpga === null ? "no reading"
+          : `${(s.fpga.temperature_mc / 1000).toFixed(1)} °C, VCCINT ${s.fpga.vccint_mv} mV`;
+        $("chip").textContent = s.error !== null ? s.error
+          : !s.initialized ? "held in reset: nobody holds the radio"
+          : s.temperature_c === null ? "set up, its temperature not yet measured"
+          : `set up, ${s.temperature_c.toFixed(1)} °C`;
         $("status").textContent = `connected, updated ${new Date().toLocaleTimeString()}`;
       };
       socket.onclose = () => {
-        $("led").disabled = true;
         $("status").textContent = "disconnected: trying again...";
         setTimeout(connect, 2000);
       };
     }
-    $("led").onclick = () => socket.readyState === WebSocket.OPEN && socket.send("toggle");
     connect();
 
     // Eight logos, ZeSDR's and LiteX SDR's in turn, start at random places

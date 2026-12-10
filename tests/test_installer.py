@@ -196,6 +196,10 @@ class App(unittest.TestCase):
         (self.dir / "app.json").write_text(json.dumps(app))
         return installer.read_app(self.dir)
 
+    def test_the_repository_app(self):
+        app = installer.read_app(ROOT / "app")
+        self.assertTrue(app["start"])
+
     def test_read(self):
         self.assertEqual(self.read(APP), APP)
         self.assertEqual(self.read({"name": "x", "start": ["/x"]}),

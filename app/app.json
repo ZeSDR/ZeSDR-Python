@@ -1,0 +1,7 @@
+{
+  "name": "hello",
+  "start": ["/usr/bin/python3", "-u", "/usr/share/hello/server.py"],
+  "environment": ["HOME=/media/temp", "TMPDIR=/media/temp", "PYTHONDONTWRITEBYTECODE=1"],
+  "proxy": {"prefix": "/hello", "port": 8080},
+  "mounts": []
+}

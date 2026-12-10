@@ -301,6 +301,26 @@ def sha256_of(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def key_of(*parts):
+    """A cache's key: the SHA-256 of `parts` (bytes, or text) one after
+    another, each ended by a zero byte."""
+    digest = hashlib.sha256()
+    for part in parts:
+        digest.update(part if isinstance(part, bytes) else str(part).encode())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def key_of_tree(top):
+    """A cache's key of the files below `top`: their paths, link targets
+    and contents, bytecode left out (its bytes change with its sources'
+    times)."""
+    parts = []
+    for path in sorted(p for p in top.rglob("*") if (p.is_symlink() or p.is_file()) and p.suffix != ".pyc"):
+        parts += [path.relative_to(top).as_posix(), os.readlink(path) if path.is_symlink() else path.read_bytes()]
+    return key_of(*parts)
+
+
 def download(url, path, sha256, size=None):
     """The file at `url` into `path`, through a part file beside it that is
     moved into place only when it holds `sha256` (and `size`, when given)
@@ -618,25 +638,40 @@ def make_builder(root, build_archives, builder):
     return builder
 
 
-def compile_sdists(sdists, builder):
+def compile_sdists(sdists, builder, cache, build_key):
     """A wheel for the board from each source ((path, version)), made by
-    the builder's pip under qemu; their paths. A build requirement the
-    builder lacks stops it (build_want gets it: ./installer.py pin
-    --build). The pinned version is given to setuptools-scm, as a source
-    archive has no history to find it in."""
-    src, out = builder / "tmp" / "src", builder / "tmp" / "wheels"
+    the builder's pip under qemu, or kept in `cache` from a run before
+    under the source's SHA-256 and `build_key` (the builder's packages,
+    the compiler's flags); their paths. A build requirement the builder
+    lacks stops it (build_want gets it: ./installer.py pin --build). The
+    pinned version is given to setuptools-scm, as a source archive has no
+    history to find it in."""
+    src = builder / "tmp" / "src"
     src.mkdir(parents=True, exist_ok=True)
-    out.mkdir(parents=True, exist_ok=True)
+    wheels = []
     for sdist, version in sdists:
+        # A wheel kept from before.
+        kept = cache / key_of(sha256_of(sdist), build_key)
+        if kept.is_dir() and any(kept.glob("*.whl")):
+            say("kept", f"{next(kept.glob('*.whl')).name}, compiled before")
+            wheels += sorted(kept.glob("*.whl"))
+            continue
+
+        # Compiled, then kept.
+        out = builder / "tmp" / "wheels" / sdist.name
+        out.mkdir(parents=True, exist_ok=True)
         shutil.copy(sdist, src / sdist.name)
         say("compiling", f"{sdist.name} for the board (qemu)")
         on_board(builder, ["python3", "-m", "pip", "wheel", "--no-deps", "--no-build-isolation",
                            "--check-build-dependencies", "--no-index", "--no-cache-dir",
-                           "--wheel-dir", "/tmp/wheels", f"/tmp/src/{sdist.name}"],
+                           "--wheel-dir", f"/tmp/wheels/{sdist.name}", f"/tmp/src/{sdist.name}"],
                  f"compiling {sdist.name}",
                  env=(f"CFLAGS={ROOT_CFLAGS}", f"CXXFLAGS={ROOT_CFLAGS}",
                       f"SETUPTOOLS_SCM_PRETEND_VERSION={version}"))
-    return sorted(out.glob("*.whl"))
+        shutil.rmtree(kept, ignore_errors=True)
+        shutil.copytree(out, kept)
+        wheels += sorted(kept.glob("*.whl"))
+    return wheels
 
 
 def size_of(path):
@@ -733,12 +768,20 @@ def strip_binaries(root, builder):
     on_board(builder, ["/bin/sh", "-c", find], "stripping", binds=((root, "/mnt/target"),))
 
 
-def alpine_root(data, downloads, out):
+def alpine_root(data, downloads, out, key):
     """The root of packages.yaml (`data`) in out/alpine: unpacked, PyPI's
-    packages put in, its sources compiled, stripped. Its path."""
+    packages put in, its sources compiled, stripped, its bytecode
+    compiled; kept as it is when `key` (packages.yaml's and installer.py's
+    contents) is the one it was made with. Its path."""
+    # Kept from a run before.
+    root, builder, mark = out / "alpine", out / "builder", out / "alpine.key"
+    if root.is_dir() and mark.exists() and mark.read_text() == key:
+        say("kept", f"the Alpine root ({mib(size_of(root))}): packages.yaml and installer.py unchanged")
+        return root
+    mark.unlink(missing_ok=True)
+
     # The packages, each checked against its SHA-256.
     paths = fetch_packages(data, downloads)
-    root, builder = out / "alpine", out / "builder"
     shutil.rmtree(builder, ignore_errors=True)
     shutil.rmtree(root, ignore_errors=True)
     root.mkdir(parents=True)
@@ -754,7 +797,8 @@ def alpine_root(data, downloads, out):
     # PyPI's sources, compiled in the builder root.
     before = size_of(root)
     make_builder(root, paths["build_packages"], builder)
-    for wheel in compile_sdists(sdists, builder) if sdists else []:
+    build_key = key_of(ROOT_CFLAGS, *(sha256_of(p) for p in paths["build_packages"]))
+    for wheel in compile_sdists(sdists, builder, out / "cache" / "wheels", build_key) if sdists else []:
         install_wheel(wheel, root)
         say("built", wheel.name)
 
@@ -767,7 +811,19 @@ def alpine_root(data, downloads, out):
     shutil.rmtree(builder)
     say("stripped", f"the binaries' symbols: {mib(unstripped - size_of(root))}")
     say("the root", f"{mib(before)} -> {mib(size_of(root))}")
+
+    # Its bytecode, the board's root being read-only; then marked as made.
+    compile_bytecode(root, ["/usr/lib"])
+    mark.write_text(key)
     return root
+
+
+def compile_bytecode(root, directories):
+    """The bytecode of every Python source below `directories` of `root`
+    that has none or an older one, by the board's own Python under qemu."""
+    before = sum(1 for _ in root.rglob("*.pyc"))
+    on_board(root, ["/usr/bin/python3", "-m", "compileall", "-q", "-j", "0", *directories], "compiling the bytecode")
+    say("compiled", f"the bytecode of {sum(1 for _ in root.rglob('*.pyc')) - before} modules")
 
 
 # ---------------------------------------------------------------------------
@@ -1009,16 +1065,21 @@ def check_root(root, modules):
     on_board(root, ["/usr/local/bin/zesdr", "--help"], "the check (zesdr --help)")
 
 
-def warm(app_dir, app, root):
+def warm(app_dir, app, root, kept, key):
     """The caches app/warm.py makes, when there is one: run by the board's
     Python in the root, with XDG_CACHE_HOME and MPLCONFIGDIR in
-    /var/cache/<app>, which stays in the root. Its size, or None without
-    warm.py."""
+    /var/cache/<app>, which stays in the root; or the caches kept in
+    `kept` under `key` (the root's, ZeSDR's and the application's files)
+    from a run before. Their size, or None without warm.py."""
     script = app_dir / "warm.py"
     if not script.exists():
         return None
     cache = root / "var/cache" / app["name"]
     shutil.rmtree(cache, ignore_errors=True)
+    if (kept / key).is_dir():
+        shutil.copytree(kept / key, cache, symlinks=True)
+        say("kept", "the caches of app/warm.py, made before")
+        return size_of(cache)
     cache.mkdir(parents=True)
     scratch = root / ROOT_SCRATCH
     scratch.mkdir(parents=True, exist_ok=True)
@@ -1028,6 +1089,8 @@ def warm(app_dir, app, root):
                  env=(f"XDG_CACHE_HOME=/var/cache/{app['name']}", f"MPLCONFIGDIR=/var/cache/{app['name']}/matplotlib"))
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
+    shutil.rmtree(kept / key, ignore_errors=True)
+    shutil.copytree(cache, kept / key, symlinks=True)
     return size_of(cache)
 
 
@@ -1079,10 +1142,10 @@ def write_card(card, config, image, card_dir, path):
         part.unlink(missing_ok=True)
 
 
-def install(card_path, app_dir, app, alpine, data, zesdr, gateware, out):
+def install(card_path, app_dir, app, alpine, alpine_key, data, zesdr, gateware, out):
     """The new card of the card's zip `card_path` with the application
     (`app` of `app_dir`) in its server's container: the root `alpine`
-    copied, the server's root laid over it, ZeSDR's Python, the
+    (made with `alpine_key`) copied, the server's root laid over it, ZeSDR's Python, the
     application, checked, packed and zipped. The new zip's path."""
     work = out / card_path.stem
     shutil.rmtree(work, ignore_errors=True)
@@ -1122,14 +1185,12 @@ def install(card_path, app_dir, app, alpine, data, zesdr, gateware, out):
                 point.mkdir(parents=True)
 
         # Bytecode, the check, the caches.
-        before = sum(1 for _ in root.rglob("*.pyc"))
-        on_board(root, ["/usr/bin/python3", "-m", "compileall", "-q", "-j", "0", "/usr/lib", f"/{ZESDR_PREFIX}",
-                        "/usr/share"], "compiling the bytecode")
-        say("compiled", f"the bytecode of {sum(1 for _ in root.rglob('*.pyc')) - before} modules")
+        compile_bytecode(root, [f"/{ZESDR_PREFIX}", "/usr/share", "/usr/local"])
         modules = list(data.get("check") or []) + [m for m in ZESDR_CHECK if m not in (data.get("check") or [])]
         check_root(root, modules)
         say("checked", f"import {', '.join(modules)}; zesdr --help: ok")
-        warmed = warm(app_dir, app, root)
+        warmed = warm(app_dir, app, root, out / "cache" / "warm",
+                      key_of(alpine_key, key_of_tree(root / ZESDR_PREFIX), key_of_tree(app_dir)))
         if warmed is not None:
             say("warmed", f"the caches (app/warm.py): {mib(warmed)}")
 
@@ -1559,9 +1620,11 @@ def main(argv=None):
 
         # The Alpine root, once; then each card.
         data = parse_packages(Path("packages.yaml").read_text())
-        alpine = alpine_root(data, out / "downloads" / data["arch"], out)
+        alpine_key = key_of(Path("packages.yaml").read_bytes(), Path(__file__).read_bytes())
+        alpine = alpine_root(data, out / "downloads" / data["arch"], out, alpine_key)
         for card in cards:
-            print(install(card, args.app.resolve(), app, alpine, data, args.zesdr.resolve(), gateware[card], out))
+            print(install(card, args.app.resolve(), app, alpine, alpine_key, data, args.zesdr.resolve(),
+                          gateware[card], out))
     except InstallerError as e:
         print(f"installer.py: {e}", file=sys.stderr)
         return 1

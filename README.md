@@ -13,7 +13,7 @@ The example is a web page at `https://zesdr-XXXX.local/hello/`, behind the board
 runs numpy and shows the FPGA's temperature and supplies and the AD9361's state, read from the
 radio server live:
 
-![The example's web page: "ZeSDR Python Container: Hello World", numpy finding a test tone, the board's readings, ZeSDR and LiteX SDR logos bouncing behind](docs/images/screenshot.png)
+![The example's web page on a PlutoSky R2: "ZeSDR Python Container: Hello World", numpy finding the 1 kHz test tone, the FPGA's temperature and VCCINT read with zesdr_client, the AD9361 held in reset, ZeSDR and LiteX SDR logos bouncing behind](docs/images/screenshot.png)
 
 ## How it fits together
 

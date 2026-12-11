@@ -86,6 +86,13 @@ class Index(unittest.TestCase):
         r, = cards(entry("zesdr-sdcard-antsdr_e200-without-iq_stream-net_test-debug-0.2.zip"))
         self.assertEqual((r.board, r.without, r.debug, r.version), ("antsdr_e200", "iq_stream net_test", True, "0.2"))
 
+    def test_application(self):
+        # A card this installer made, its application's name its zip's last word.
+        r, = cards(entry("zesdr-sdcard-plutosky_r2-0.1-notebooks.zip"))
+        self.assertEqual((r.board, r.version, r.app), ("plutosky_r2", "0.1", "notebooks"))
+        r, = cards(entry("zesdr-sdcard-plutosky_r2-0.2-3-notebooks.zip"))   # Anything after the version.
+        self.assertEqual((r.version, r.app), ("0.2", "3-notebooks"))
+
     def test_refused(self):
         bad = [dict(size=0), dict(size="1"), dict(size=True), dict(sha256="A" * 64), dict(sha256="a" * 63),
                dict(modified="2026-12-10T12:44:07"), dict(modified="yesterday"), dict(url="http://x/y.zip"),
@@ -103,16 +110,18 @@ class Index(unittest.TestCase):
         releases = cards(*(entry(f"zesdr-sdcard-plutosky_r2-{v}.zip") for v in ("0.9", "0.10", "0.2")),
                          entry("zesdr-sdcard-plutosky_r2-debug-0.11.zip"),
                          entry("zesdr-sdcard-plutosky_r2-without-iq_stream-0.12.zip"),
-                         entry("zesdr-sdcard-antsdr_e200-0.13.zip"))
+                         entry("zesdr-sdcard-antsdr_e200-0.13.zip"),
+                         entry("zesdr-sdcard-plutosky_r2-0.14-notebooks.zip"))
+        # The latest plain card: never a debug one, one without a feature or one with an app.
         self.assertEqual(installer.choose(releases, "plutosky_r2").version, "0.10")
         self.assertEqual(installer.choose(releases, "plutosky_r2", "0.2").version, "0.2")
-        self.assertEqual(installer.choose(releases, "plutosky_r2", debug=True).version, "0.11")
-        self.assertEqual(installer.choose(releases, "plutosky_r2", without="iq_stream").version, "0.12")
-        for board, version in (("plutosky_r2", "0.3"), ("pluto", None)):
-            with self.subTest(board=board), self.assertRaises(installer.MissingCard):
+        for board, version in (("plutosky_r2", "0.3"), ("plutosky_r2", "0.11"), ("plutosky_r2", "0.12"),
+                               ("plutosky_r2", "0.14"), ("pluto", None)):
+            with self.subTest(board=board, version=version), self.assertRaises(installer.MissingCard):
                 installer.choose(releases, board, version)
         lines = installer.table(releases).splitlines()
-        self.assertIn("0.13", lines[3])                   # The newest first, under the headings.
+        self.assertIn("plutosky_r2 with notebooks", lines[3])
+        self.assertIn("0.13", lines[4])                   # The newest first, under the headings.
         self.assertEqual(len(lines), 4 + len(releases))
 
 
@@ -134,6 +143,10 @@ class Card(unittest.TestCase):
 
     def test_name(self):
         self.assertEqual(installer.card_of("x/zesdr-sdcard-plutosky_r2-0.1.zip")["board"], "plutosky_r2")
+        for name in ("zesdr-sdcard-plutosky_r2-0.1-notebooks.zip", "zesdr-sdcard-plutosky_r2-debug-0.1.zip",
+                     "zesdr-sdcard-plutosky_r2-without-iq_stream-0.1.zip"):
+            with self.subTest(name=name), self.assertRaisesRegex(installer.InstallerError, "not a plain"):
+                installer.card_of(f"x/{name}")
         for name in ("card.zip", "zesdr-sdcard-plutosky_r2.zip", "zesdr-gateware-plutosky_r2-0.1.tar.bz2"):
             with self.subTest(name=name), self.assertRaises(installer.InstallerError):
                 installer.card_of(name)

@@ -64,7 +64,6 @@
 # Run it from the repository's root:
 #   ./installer.py                      the released cards, as a table
 #   ./installer.py plutosky_r2          the board's latest card, installed
-#   ./installer.py plutosky_r2 --version 0.2
 #   ./installer.py zesdr-sdcard-plutosky_r2-0.2.zip   a card's zip at hand
 #   ./installer.py pin py3-scipy        a package added to packages.yaml
 
@@ -104,7 +103,7 @@ INDEX_TIMEOUT = 60                             # Seconds a connection may stand 
 INDEX_SHA256 = re.compile(r"[0-9a-f]{64}")
 INDEX_CARD = re.compile(r"zesdr-sdcard-(?P<board>[a-z0-9_]+)"
                         r"(?:-without(?P<without>(?:-[a-z][a-z0-9_]*)+?))?(?P<debug>-debug)?"
-                        r"-(?P<version>[0-9][0-9A-Za-z.+~-]*)\.zip")
+                        r"-(?P<version>[0-9][0-9A-Za-z.+~]*)(?:-(?P<app>[0-9A-Za-z][0-9A-Za-z._+~-]*))?\.zip")
 INDEX_GATEWARE = re.compile(r"zesdr-gateware-(?P<board>[a-z0-9_]+)"
                             r"(?:-without(?P<without>(?:-[a-z][a-z0-9_]*)+?))?"
                             r"-(?P<version>[0-9][0-9A-Za-z.+~-]*)\.tar\.bz2")
@@ -380,8 +379,10 @@ def fetch_packages(data, downloads):
 class Release:
     """One file of an index: `name`, `board`, `without` (the features left
     out, space-separated, or ""), `debug` (a debug image's card),
-    `version`, `size` in bytes, `built` (an aware datetime), `sha256`
-    (lower-case hex) and `url` (absolute, https)."""
+    `version`, `app` (whatever follows the version, as in the
+    <card>-<app>.zip this installer makes, or ""; a card with one is
+    never a released card to build on), `size` in bytes, `built` (an aware
+    datetime), `sha256` (lower-case hex) and `url` (absolute, https)."""
 
     def __init__(self, name, match, size, built, sha256, url):
         """Takes the fields; `match` is the index's name pattern's match of
@@ -390,6 +391,8 @@ class Release:
         self.board, self.version = match["board"], match["version"]
         self.without = " ".join((match["without"] or "").split("-")).strip()
         self.debug = bool(match.groupdict().get("debug"))
+        self.app = match.groupdict().get("app") or ""
+        self.plain = not (self.without or self.debug or self.app)
 
 
 def fetch_index(url):
@@ -474,7 +477,8 @@ def table(releases):
     # The rows, each a card's.
     releases = sorted(releases, key=lambda r: (r.board, r.without, r.debug))
     releases.sort(key=lambda r: version_key(r.version), reverse=True)
-    rows = [(r.version, r.board + (f" without {r.without}" if r.without else "") + (" debug" if r.debug else ""),
+    rows = [(r.version, r.board + (f" without {r.without}" if r.without else "") + (" debug" if r.debug else "")
+             + (f" with {r.app}" if r.app else ""),
              r.built.strftime("%Y-%m-%d %H:%M"), f"{r.size / 2**20:.1f} MiB",
              r.sha256[:INDEX_SHORT_SHA256]) for r in releases]
     widths = [max(len(row[i]) for row in [INDEX_HEADINGS] + rows) for i in range(len(INDEX_HEADINGS))]
@@ -487,15 +491,14 @@ def table(releases):
     return rule + line(INDEX_HEADINGS) + rule + "".join(line(row) for row in rows) + (rule if rows else "")
 
 
-def choose(releases, board, version=None, without="", debug=False):
-    """The release of `board` at `version`, or its highest version, built
-    with every feature but `without` and as a debug image when `debug`;
-    MissingCard when the index has none."""
-    found = [r for r in releases if r.board == board and r.without == without and r.debug == debug
-             and (version is None or r.version == version)]
+def choose(releases, board, version=None):
+    """The plain release of `board` (every feature, no debug image,
+    nothing after its version: zesdr-sdcard-<board>-<version>.zip) at
+    `version`, or its highest version; MissingCard when the index has
+    none."""
+    found = [r for r in releases if r.board == board and r.plain and (version is None or r.version == version)]
     if not found:
-        what = f"{board}{f' without {without}' if without else ''}{' debug' if debug else ''}"
-        raise MissingCard(f"no card of {what}{f' at version {version}' if version else ''}")
+        raise MissingCard(f"no plain card of {board}{f' at version {version}' if version else ''}")
     return max(found, key=lambda r: version_key(r.version))
 
 
@@ -940,10 +943,14 @@ def mount_points(config):
 def card_of(path):
     """The match of INDEX_CARD for the zip at `path`: its board, its
     features left out, debug, its version. InstallerError for a name
-    ZeSDR's make sdcard does not give."""
+    ZeSDR's make sdcard does not give, and for a card that holds an
+    application already (this installer's own, <card>-<app>.zip)."""
     match = INDEX_CARD.fullmatch(Path(path).name)
     if match is None:
         raise InstallerError(f"{path}: not named as a released card, zesdr-sdcard-<board>-<version>.zip")
+    if match["app"] or match["without"] or match["debug"]:
+        raise InstallerError(f"{path}: not a plain released card, zesdr-sdcard-<board>-<version>.zip: "
+                             "no feature left out, no debug image, no application in it")
     return match
 
 
@@ -1540,11 +1547,10 @@ def mib(n):
     return f"{n / 2**20:.1f} MiB"
 
 
-def cards_wanted(args, out):
-    """The cards' zips the command line names, each a path: a zip at
-    hand as it is, a board's card from the index, downloaded and checked.
-    Lists the cards on standard output, and returns [], when it names
-    none."""
+def cards_wanted(args):
+    """The cards the command line names, nothing downloaded yet: a zip at
+    hand, its Path, or a board's card from the index, its Release. Lists
+    the cards on standard output, and returns [], when it names none."""
     # A table of the index's cards, when nothing is named.
     if not args.cards:
         sys.stdout.write(table(parse_index(fetch_index(INDEX_CARDS_URL), INDEX_CARDS_URL, INDEX_CARD)))
@@ -1563,14 +1569,21 @@ def cards_wanted(args, out):
         if releases is None:
             releases = parse_index(fetch_index(INDEX_CARDS_URL), INDEX_CARDS_URL, INDEX_CARD)
         try:
-            release = choose(releases, name, args.version)
+            paths.append(choose(releases, name))
         except MissingCard as e:
             raise MissingCard(f"{e}; the cards:\n{table(releases)}") from e
-        path = out / "downloads" / "zesdr.org" / release.name
-        fetched = download(release.url, path, release.sha256, release.size)
-        say("fetched" if fetched else "kept", release.name)
-        paths.append(path)
     return paths
+
+
+def fetched_card(card, out):
+    """The path of `card`, a zip at hand as it is, or a Release
+    downloaded and checked into out/downloads/zesdr.org."""
+    if isinstance(card, Path):
+        return card
+    path = out / "downloads" / "zesdr.org" / card.name
+    fetched = download(card.url, path, card.sha256, card.size)
+    say("fetched" if fetched else "kept", card.name)
+    return path
 
 
 def main(argv=None):
@@ -1589,14 +1602,12 @@ def main(argv=None):
         epilog="examples:\n"
                "  ./installer.py                          the released cards\n"
                "  ./installer.py plutosky_r2              the board's latest card, installed\n"
-               "  ./installer.py antsdr_e200 --version 0.2\n"
                "  ./installer.py zesdr-sdcard-plutosky_r2-0.2.zip   a card's zip at hand\n"
                "  ./installer.py pin --help               packages.yaml's packages\n"
                "exit status: 0 written, 1 a refusal, 2 a wrong command line, 130 after Ctrl-C",
         formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("cards", nargs="*", metavar="BOARD|ZIP",
                         help="a board, as the table names it (its latest card), or a card's zip")
-    parser.add_argument("--version", help="the boards' cards of this version, not their latest")
     parser.add_argument("--app", default=Path("app"), type=Path, help="the application (default: app)")
     parser.add_argument("--zesdr", default=Path("ZeSDR"), type=Path,
                         help="ZeSDR's checkout, for its Python client (default: the submodule, ZeSDR)")
@@ -1609,22 +1620,26 @@ def main(argv=None):
         # The released cards, or the cards named.
         out = Path(bind_path(args.output))
         if not args.cards:
-            cards_wanted(args, out)
+            cards_wanted(args)
             return 0
         problems = check_computer(zesdr=args.zesdr)
         if problems:
             raise InstallerError("this computer cannot install yet:\n  " + "\n  ".join(problems))
         app = read_app(args.app)
-        cards = cards_wanted(args, out)
+        wanted = cards_wanted(args)
 
-        # The gateware's release of each card, for its Python files.
+        # Each card's gateware release, for its Python files, found before
+        # anything is downloaded: then each card and its release, alone.
         gateware_index = parse_index(fetch_index(INDEX_GATEWARE_URL), INDEX_GATEWARE_URL, INDEX_GATEWARE)
-        gateware = {}
-        for card in cards:
-            match = card_of(card)
-            without = " ".join((match["without"] or "").split("-")).strip()
-            release = choose(gateware_index, match["board"], match["version"], without)
-            gateware[card] = gateware_python(release, out / "downloads" / "zesdr.org", out)
+        releases = []
+        for card in wanted:
+            match = card_of(card if isinstance(card, Path) else card.name)
+            releases.append(choose(gateware_index, match["board"], match["version"]))
+        cards, gateware = [], {}
+        for card, release in zip(wanted, releases):
+            path = fetched_card(card, out)
+            cards.append(path)
+            gateware[path] = gateware_python(release, out / "downloads" / "zesdr.org", out)
 
         # The Alpine root, once; then each card.
         data = parse_packages(Path("packages.yaml").read_text())

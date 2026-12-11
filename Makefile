@@ -25,15 +25,14 @@
 #                   ZeSDR submodule checked out, shallow, without its own
 #   make builder    ZeSDR's builder image, pulled (its squashfs tools, protoc)
 #   make list       the released cards at zesdr.org
-#   make card BOARD=<board> [VERSION=<version>]
-#                   the board's latest card (or VERSION's) with the
-#                   application installed: build/<card>-<app>.zip
+#   make card BOARD=<board>
+#                   the board's latest plain card with the application
+#                   installed: build/<card>-<app>.zip
 #   make test       the tests on this computer; with ZESDR_BOARD and
 #                   ZESDR_WEB_PASSWORD set, the board's as well
 #   make clean      build/ deleted
 
 BOARD   ?=
-VERSION ?=
 PACKAGES := podman qemu-user qemu-user-binfmt
 BUILDER_IMAGE := $(shell python3 -c 'import installer; print(installer.BUILDER_IMAGE)')
 
@@ -58,7 +57,7 @@ list:
 
 card:
 	@test -n "$(BOARD)" || { echo "name the board: make card BOARD=<board> (make list names them)" >&2; exit 1; }
-	./installer.py $(BOARD) $(if $(VERSION),--version $(VERSION))
+	./installer.py $(BOARD)
 
 test:
 	python3 -m unittest discover -s tests

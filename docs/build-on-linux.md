@@ -18,7 +18,6 @@ distribution install the same three packages by hand. Nothing runs as root but t
 
 ```sh
 make card BOARD=plutosky_r2                   # the board's latest card (or antsdr_e200)
-make card BOARD=plutosky_r2 VERSION=0.2       # a version of the board's card
 ./installer.py ~/Downloads/zesdr-sdcard-plutosky_r2-0.2.zip    # a card's zip at hand
 ```
 
@@ -72,4 +71,4 @@ the card  build/zesdr-sdcard-plutosky_r2-0.2-hello.zip (49.2 MiB, SHA-256 ...)
 | `the check (import ...) failed` | A module does not import in the finished root: a package missing from [`packages.yaml`](../packages.yaml), or a strip rule too eager. |
 | `<url>: HTTP Error 404` | Alpine has moved the package on: `./installer.py pin`, then make the card again (and commit [`packages.yaml`](../packages.yaml)). |
 | `... not the ... it should be: refused` | The download is not the pinned file: [`packages.yaml`](../packages.yaml) was edited by hand, or the mirror served something else. `./installer.py pin` pins what Alpine has now. |
-| `no card of <board>` | The index has no such board or version; the table of what it has follows. |
+| `no plain card of <board>` | The index has no `zesdr-sdcard-<board>-<version>.zip` of that board; the table of what it has follows. |
